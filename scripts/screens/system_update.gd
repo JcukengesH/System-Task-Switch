@@ -22,9 +22,10 @@ var _status_labels: Array = []    # вторые строки карточек (
 var _desc_labels: Array = []      # третьи строки карточек (эффект товара)
 var _locked: bool = false
 
-# Разрез колонок: первые LEFT_COUNT товаров — левая, остальные — правая
-# (backup+/backup%/bytes+/bytes% | err%/chain%/chain+).
-const LEFT_COUNT := 4
+# Разрез колонок: первые LEFT_COUNT товаров — левая, остальные — правая.
+# Значение — из каталога (Levels.SHOP_LEFT_COUNT), чтобы порядок товаров и
+# раскладка не разъехались при правке SHOP.
+const LEFT_COUNT := Levels.SHOP_LEFT_COUNT
 
 const COL_BG := Color(0.55, 0.55, 0.55)
 const SEL_ON := Color(1.0, 0.85, 0.2)
@@ -75,7 +76,7 @@ func _card(name: String, status: String, enabled: bool, value: String,
 
 func _shop_cards() -> Array:
 	var cards: Array = []
-	# Порядок = Levels.SHOP; value = машинный ключ для buy_handler/debug_toggle.
+	# Порядок = Levels.SHOP; value = машинный ключ для buy_handler/debug_cycle.
 	for item: Dictionary in Levels.SHOP:
 		var key: String = String(item.get("key", ""))
 		var name: String = String(item.get("name", key)).to_upper()

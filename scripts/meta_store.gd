@@ -66,6 +66,8 @@ func add_bytes(amount: int) -> void:
 # ---------- Покупки (7 товаров Levels.SHOP, уровни 0..max_level) ----------
 
 # Текущий уровень товара (0 = не куплено). Неизвестный ключ — 0 + warning.
+# Публичный — для витрины эффектов этапа 4а и живых проб; сама витрина магазина
+# читает snapshot(), а не этот метод.
 func purchase_level(key: String) -> int:
 	if not (data["purchases"] as Dictionary).has(key):
 		push_warning("MetaStore.purchase_level: товар \"%s\" не найден" % key)
@@ -116,10 +118,11 @@ func try_buy(key: String) -> bool:
 	return true
 
 
-# Дебаг-переключатель магазина (F2, только debug-сборки): без байтов и мимо
-# can_buy. Цикл уровня +1; на потолке — сброс вниз в 0. Возвращает false для
-# неизвестного ключа.
-func debug_toggle(key: String) -> bool:
+# Дебаг-цикл уровня покупки (F2, только debug-сборки): без байтов и мимо
+# can_buy. Не «вкл/выкл», а +1 к уровню с перекатом на потолке в 0 (несколько
+# нажатий прогоняют все уровни товара). Именно это показывает статус витрины
+# («ЦИКЛ УРОВНЯ +1 -> 0 (бесплатно)»). Возвращает false для неизвестного ключа.
+func debug_cycle(key: String) -> bool:
 	var item: Dictionary = Levels.shop_item(key)
 	if item.is_empty():
 		return false
@@ -171,6 +174,8 @@ func chain_len() -> int:
 
 # Первый непройденный играбельный уровень — старт нового забега из меню.
 # Все пройдены (или каталог корёжен) — возвращаем первый играбельный.
+# Boot (индекс 0) здесь сознательно пропущен: его флаг boot_done становится
+# гейтом меню только на этапе 4б, до этого обучение не входит в забег.
 func first_uncleared_level() -> int:
 	var cleared: Array = data["levels_cleared"]
 	for i in range(Levels.FIRST_PLAYABLE, maxi(Levels.FIRST_PLAYABLE, cleared.size())):
@@ -278,7 +283,9 @@ func _read_stats(raw: Variant) -> Dictionary:
 
 
 # Variant -> bool без рантайм-ошибки на строковом мусоре: bool("текст") в
-# GDScript 4 — это «Nonexistent 'bool' constructor» (поймано v2-зондом).
+# GDScript 4 — это «Nonexistent 'bool' constructor» (поймано v2-зондом). Строки
+# трактуются белым списком: правка конфига руками не должна отмечать уровень
+# пройденным из-за любого непустого значения («х», «да?», опечатки).
 static func _coerce_bool(v: Variant) -> bool:
 	match typeof(v):
 		TYPE_BOOL:
@@ -288,9 +295,9 @@ static func _coerce_bool(v: Variant) -> bool:
 		TYPE_FLOAT:
 			return v != 0.0
 		TYPE_STRING:
-			return String(v).to_lower() not in ["", "false", "0"]
+			return String(v).to_lower() in ["true", "1", "yes"]
 		_:
-			return v != null
+			return false
 
 
 # Variant -> int без рантайм-ошибок на мусоре из правного вручную конфига

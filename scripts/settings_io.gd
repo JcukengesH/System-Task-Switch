@@ -59,7 +59,10 @@ func save_settings(meta: MetaStore) -> void:
 	# секция вычищается целиком и перезаписывается ключами MetaStore v2.
 	cfg.erase_section("meta")
 	meta.save_to_cfg(cfg)
-	cfg.save(SETTINGS_PATH)
+	# Ошибка записи (диск занят/право отозвано) раньше молча теряла сейв до
+	# следующего end_game — при v2 это потеря покупок и прогресса уровней.
+	if cfg.save(SETTINGS_PATH) != OK:
+		push_warning("SettingsIO: не удалось сохранить %s — прогресс этого тика потерян" % SETTINGS_PATH)
 
 
 func _default_key_binding(keycode: int) -> InputEventKey:
@@ -80,7 +83,8 @@ func _read_binding(cfg: ConfigFile, key: String, fallback: InputEvent) -> InputE
 	if v == null or typeof(v) != TYPE_INT:
 		return fallback
 	if t == "mouse":
-		# Валидные кнопки: LEFT(1) … XBUTTON2(9). Сentinels *_MAX в 4.7 нет.
+		# Валидные кнопки: LEFT(1) … XBUTTON2(9). Синтаксических стражей
+		# *_MAX в 4.7 нет.
 		if int(v) < MOUSE_BUTTON_LEFT or int(v) > MOUSE_BUTTON_XBUTTON2:
 			return fallback
 		var mb := InputEventMouseButton.new()

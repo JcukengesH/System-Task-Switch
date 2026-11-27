@@ -511,7 +511,7 @@ func _meta_buy(item: String) -> bool:
 	# сохранение и обновление витрины. В дебаг-«бесплатном» режиме — цикл
 	# уровня покупки с перекатом в 0, без байтов и мимо can_buy.
 	var free_dbg: bool = _debug_free and OS.is_debug_build()
-	var ok := _meta.debug_toggle(item) if free_dbg else _meta.try_buy(item)
+	var ok := _meta.debug_cycle(item) if free_dbg else _meta.try_buy(item)
 	if ok:
 		_save_settings()
 		SFX.key()

@@ -151,11 +151,11 @@ func handle_answer(button: int) -> void:
 		SFX.key()
 		combo += 1
 		# TODO(этап 4а): курс байтов — MetaStore.byte_gain()/byte_drop_chance()
-		# (bytes+/bytes%). Пока жёстко 1 байт за очко; старая этапная
-		# статистика ответов выведена (новый учёт — record_level_run в end_game).
+		# (bytes+/bytes%). Пока база каталога; старая этапная статистика
+		# ответов выведена (новый учёт — record_level_run в end_game).
 		# F3-забег — вне прогрессии: байты не начисляются, чтобы обход
 		# нельзя было перепутать с честным забегом.
-		var gained: int = 0 if debug_run else 1
+		var gained: int = 0 if debug_run else Levels.BYTE_GAIN_BASE
 		run_bytes += gained
 		update_combo_display()
 		_flash_byte_gain(gained)
