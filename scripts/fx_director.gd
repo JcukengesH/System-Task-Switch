@@ -2,13 +2,12 @@ class_name FxDirector
 extends RefCounted
 # CRT-оверлей и аудио-реактивные стадии «сходящей с ума системы». Владеет
 # SpectrumFx (спектр -> огибающие -> параметры шейдера), слоями безумия по
-# этапам, VU-тиком и тряской поля. Настроек не хранит — читает SettingsIO;
-# игровое состояние (состояние игры, комбо, этап, квадранты) получает
-# параметрами из main.gd каждый кадр.
+# уровням, VU-тиком и тряской поля. Настроек не хранит — читает SettingsIO;
+# игровое состояние (состояние игры, номер уровня, очки уровня, квадранты)
+# получает параметрами из main.gd каждый кадр.
 
 const EFFECT_MIN := 0.25
 const EFFECT_MAX := 1.0
-const EFFECT_COMBO_CAP := 300.0  # = Meta.STAGE_START_COMBO[3]: начало THE SEQUENCE
 const EFFECT_RISE_SPEED := 1.5
 const EFFECT_FALL_SPEED := 1.2
 # Музыкальный слой искажений (music_effect в шейдере): суммарная «жёсткость»
@@ -22,15 +21,17 @@ const MUSIC_FALL_SPEED := 1.6
 const EFFECT_MASTER_MAX := 1.5
 
 # Стадии «сходящей с ума системы» (см. fx_scan/fx_glitch/fx_madness в
-# crt.gdshader). Индекс = этап разблокировки: 0 HEX — пульс рамок (единственный
-# эффект этапа), 1 POLYMETRY — дыхание скан-линий/виньетки/glow, 2 STROOPTEST —
-# микро-срывы и RGB-расщепление, 3 THE SEQUENCE — полное безумие. На своём
-# этапе слой растёт логарифмически по комбо от seed до max; при переходе
-# дальше — плавно откатывается к default и слегка подрастает. Геометрия CRT
-# (base_effect) не тронута: бочка экрана — это терминал, она всегда.
-# Нижняя граница этапа = Meta.STAGE_START_COMBO[i] (§10.4 — единый источник
-# правды по порогам этапов), верхняя = низ + ширина этапа.
-const STAGE_COMBO_WIDTH := 100    # шаг Meta.STAGE_START_COMBO (0→100→200→300)
+# crt.gdshader). Индекс = играбельный уровень (1..4 → слой 0..3; Boot — вне
+# забега): L1 MAIN SYSTEM — пульс рамок (единственный эффект уровня),
+# L2 FILE SYSTEM — дыхание скан-линий/виньетки/glow, L3 EXECUTABLES —
+# микро-срывы и RGB-расщепление, L4 SYSTEM TASK — полное безумие. На своём
+# уровне слой растёт логарифмически по прогрессу score/target от seed до max;
+# при переходе дальше — плавно откатывается к default и слегка подрастает.
+# Геометрия CRT (base_effect) не тронута: бочка экрана — это терминал, она
+# всегда. Пороги/цели — Levels.mods/target (единый источник правды);
+# комбо-границ этапов Meta.STAGE_START_COMBO выведены из файла (этап 2).
+# Слоёв безумия — по числу играбельных уровней (Levels.LEVELS.size() - 1,
+# Boot вне забега): длины массивов ниже согласованы вручную с каталогом.
 const FX_LAYER_SEED := [0.4, 0.12, 0.12, 0.12]
 const FX_LAYER_DEFAULT := [0.55, 0.35, 0.3, 0.45]
 const FX_LAYER_MAX := [1.0, 0.7, 0.85, 1.0]
@@ -91,7 +92,10 @@ func setup_overlay(host: Node) -> void:
 		rect.material = mat
 	else:
 		push_warning("crt.gdshader не найден, оверлей отключён.")
-		layer.queue_free()
+		# layer ещё НЕ в дереве (add_child ниже только в успешной ветке):
+		# queue_free вне дерева узел не освобождает — нужен явный free(),
+		# иначе CanvasLayer утекает как orphan-Node (класс V-017).
+		layer.free()
 		# Node не ref-counted: без явного освобождения rect остался бы
 		# orphan-инстансом ObjectDB (класс утечек из V-017).
 		rect.free()
@@ -105,11 +109,12 @@ func setup_overlay(host: Node) -> void:
 
 
 # ---------- Аудио-реактивный шейдер ----------
-# in_game — current_state == State.GAME; mode — текущий этап (для стадийного
-# индекса); quadrants — массив узлов квадрантов (пульс рамок).
-func process(delta: float, in_game: bool, combo: int, mode: String, quadrants: Array) -> void:
-	_update_effect_scale(delta, in_game, combo)
-	_update_stage_fx_layers(delta, in_game, combo, mode)
+# in_game — current_state == State.GAME; level_index — номер уровня 1..4
+# (стадийный индекс безумия); score — очки текущего уровня (нормировка
+# прогресса к Levels.target); quadrants — массив узлов квадрантов (пульс рамок).
+func process(delta: float, in_game: bool, level_index: int, score: int, quadrants: Array) -> void:
+	_update_effect_scale(delta, in_game, level_index, score)
+	_update_stage_fx_layers(delta, in_game, level_index, score)
 
 	_tick_vu(delta)
 
@@ -125,7 +130,7 @@ func process(delta: float, in_game: bool, combo: int, mode: String, quadrants: A
 		# Пульс обновляем только когда величина реально изменилась — иначе
 		# set_pulse -> queue_redraw у активного квадранта каждый кадр.
 		# Амплитуда: мягкая кривая слайдера × стадийный слой 0 (единственный
-		# эффект первого этапа, потом откатывается к дефолту).
+		# эффект первого уровня, потом откатывается к дефолту).
 		var pulse: float = fx.pulse * (0.4 + 0.6 * _react()) * _fx_layers[0]
 		if absf(pulse - _pulse_sent) > 0.005:
 			_pulse_sent = pulse
@@ -133,19 +138,23 @@ func process(delta: float, in_game: bool, combo: int, mode: String, quadrants: A
 				q.set_pulse(pulse if q.is_active_zone else 0.0)
 
 
-func _update_effect_scale(delta: float, in_game: bool, combo: int) -> void:
+func _update_effect_scale(delta: float, in_game: bool, level_index: int, score: int) -> void:
 	# Слой «база»: геометрия и свет CRT (бочка, виньетка, скан-линии, glow)
-	# растут только от комбо — изгиб экрана на музыку не реагирует.
+	# растут только от прогресса забега — изгиб экрана на музыку не реагирует.
+	# Нормированный прогресс: внутри уровня score/Levels.target, между уровнями
+	# — ступень (lvl-1 + p)/играбельные уровни; финальный уровень доводит
+	# шкалу до прежнего «мастер»-диапазона (EFFECT_MAX..EFFECT_MASTER_MAX).
 	var target: float = EFFECT_MIN
 	if in_game:
-		if combo <= int(EFFECT_COMBO_CAP):
-			# 0..300 : EFFECT_MIN .. EFFECT_MAX
-			var t: float = clampf(float(combo) / EFFECT_COMBO_CAP, 0.0, 1.0)
-			target = lerpf(EFFECT_MIN, EFFECT_MAX, t)
+		var last: int = maxi(Levels.LEVELS.size() - 1, 1)
+		var lvl: int = clampi(level_index, 1, last)
+		var p: float = clampf(float(score) / maxf(float(Levels.target(lvl)), 1.0), 0.0, 1.0)
+		if lvl >= last:
+			# SYSTEM TASK: цель уровня = предельная интенсивность (как старый WIN).
+			target = lerpf(EFFECT_MAX, EFFECT_MASTER_MAX, p)
 		else:
-			# 300..400 : EFFECT_MAX .. EFFECT_MASTER_MAX
-			var t2: float = clampf(float(combo - int(EFFECT_COMBO_CAP)) / float(STAGE_COMBO_WIDTH), 0.0, 1.0)
-			target = lerpf(EFFECT_MAX, EFFECT_MASTER_MAX, t2)
+			var run_p: float = clampf((float(lvl - 1) + p) / float(last), 0.0, 1.0)
+			target = lerpf(EFFECT_MIN, EFFECT_MAX, run_p)
 	_effect_target = target
 	var speed: float = EFFECT_RISE_SPEED if _effect_target > _effect_current else EFFECT_FALL_SPEED
 	_effect_current = move_toward(_effect_current, _effect_target, speed * delta)
@@ -172,27 +181,28 @@ func _react() -> float:
 	return pow(settings.fx_reactivity, 1.5)
 
 
-func _fx_stage_index(mode: String) -> int:
-	return clampi(TaskGen.get_stage_index(mode) - 1, 0, Meta.STAGE_START_COMBO.size() - 1)
+# Индекс слоя безумия по номеру уровня: L1..L4 -> 0..3. Boot (0) и вышедшие
+# за каталог значения клампятся к границам слоёв.
+func _fx_layer_index(level_index: int) -> int:
+	return clampi(level_index - 1, 0, FX_LAYER_MAX.size() - 1)
 
 
-# Стадийные слои безумия: логарифмический рост по комбо внутри текущего этапа,
-# плавный откат сыгранных слоёв к дефолту, обнуление ещё не открытых.
-func _update_stage_fx_layers(delta: float, in_game: bool, combo: int, mode: String) -> void:
-	var sidx: int = _fx_stage_index(mode)
+# Стадийные слои безумия: логарифмический рост по прогрессу уровня
+# (score/Levels.target) внутри текущего слоя, плавный откат сыгранных слоёв
+# к дефолту, обнуление ещё не открытых.
+func _update_stage_fx_layers(delta: float, in_game: bool, level_index: int, score: int) -> void:
+	var sidx: int = _fx_layer_index(level_index)
 	var p: float = 0.0
 	if in_game:
-		var lo: float = float(Meta.STAGE_START_COMBO[sidx])
-		var hi: float = lo + float(STAGE_COMBO_WIDTH)
-		p = clampf((float(combo) - lo) / maxf(hi - lo, 1.0), 0.0, 1.0)
+		p = clampf(float(score) / maxf(float(Levels.target(level_index)), 1.0), 0.0, 1.0)
 	var t: float = log(1.0 + p * FX_LOG_K) / log(1.0 + FX_LOG_K)
 	for i in FX_LAYER_MAX.size():
 		var target: float = 0.0
 		if in_game and i < sidx:
-			# Сыгранный слой: дефолт + скромный рост (до 30% диапазона) к концу этапа.
+			# Сыгранный слой: дефолт + скромный рост (до 30% диапазона) к концу уровня.
 			target = lerpf(FX_LAYER_DEFAULT[i], FX_LAYER_MAX[i], 0.3 * t)
 		elif in_game and i == sidx:
-			# Текущий фокус этапа: от seed до max логарифмом по прогрессу этапа.
+			# Текущий фокус уровня: от seed до max логарифмом по прогрессу уровня.
 			target = lerpf(FX_LAYER_SEED[i], FX_LAYER_MAX[i], t)
 		var speed: float = FX_RISE_SPEED if target > _fx_layers[i] else FX_FALL_SPEED
 		_fx_layers[i] = move_toward(_fx_layers[i], target, speed * delta)

@@ -4,8 +4,8 @@ signal restart_requested
 signal menu_requested
 signal shop_requested
 
-var reason: String = "errors_limit"
-var failed_stage: int = 1
+var reason: String = "fail_error"
+var failed_level: int = 1
 var progress_pct: int = 0
 var bytes_earned: int = 0
 var bytes_balance: int = 0
@@ -38,24 +38,24 @@ func _reason_code() -> String:
 	match reason:
 		"timeout":
 			return "CONNECTION TIMEOUT / SIGNAL LOST"
-		"master_error":
-			return "AUTHORIZATION REJECTED / CRITICAL FAULT"
+		"fail_error":
+			return "INVALID INPUT / AUTHORIZATION MISMATCH"
 		"aborted":
 			return "SEQUENCE ABORTED"
 		_:
-			return "TOO MANY FAILURES / OPERATOR UNRELIABLE"
+			return "OPERATOR UNRELIABLE / CRITICAL FAULT"
 
 
 func _reason_ru() -> String:
 	match reason:
 		"timeout":
 			return "ВРЕМЯ ИСТЕКЛО"
-		"master_error":
-			return "ОШИБКА В THE SEQUENCE"
+		"fail_error":
+			return "НЕВЕРНЫЙ ОТВЕТ"
 		"aborted":
 			return "ПРОЦЕСС ОСТАНОВЛЕН ПОЛЬЗОВАТЕЛЕМ"
 		_:
-			return "ПРЕВЫШЕН ЛИМИТ ОШИБОК"
+			return "КРИТИЧЕСКИЙ СБОЙ"
 
 
 func _run() -> void:
@@ -80,14 +80,16 @@ func _run() -> void:
 	if _handled:
 		return
 
-	var total: int = STAGE_NAMES.size()
+	# Прогрессия уровней — таблица каталога Levels (Boot не играбельный).
+	var names: PackedStringArray = level_names()
+	var total: int = names.size()
 	for i in range(total):
-		var stage_num: int = i + 1
-		if stage_num < failed_stage:
-			add_line("  [STAGE %d/%d]  %s >> OK" % [stage_num, total, STAGE_NAMES[i]],
+		var level_num: int = i + 1
+		if level_num < failed_level:
+			add_line("  [LEVEL %d/%d]  %s >> OK" % [level_num, total, names[i]],
 				Color(0.4, 1.0, 0.4), 20)
-		elif stage_num == failed_stage:
-			add_line("  [STAGE %d/%d]  %s >> >>> ERROR <<<" % [stage_num, total, STAGE_NAMES[i]],
+		elif level_num == failed_level:
+			add_line("  [LEVEL %d/%d]  %s >> >>> ERROR <<<" % [level_num, total, names[i]],
 				Color(1, 0.3, 0.3), 22)
 			break
 		else:

@@ -28,8 +28,8 @@ var current_state: int = State.BOOT
 ]
 @onready var garbage_timer: Timer = $GarbageTimer
 @onready var countdown_timer: Timer = $CountdownTimer
-# Поле квадрантов: обычный Control, раскладкой рулит StageLayout (2×2 <->
-# одно поле на весь экран), поэтому здесь только ссылка на узел.
+# Поле квадрантов: обычный Control, раскладкой рулит StageLayout (фикс.
+# сетка 2×2), поэтому здесь только ссылка на узел.
 @onready var field_grid: Control = get_node_or_null("Margin/VBox/Grid") as Control
 
 # Мета-прогрессия: байты, купленные модули/механики, очки за всё время.
@@ -51,6 +51,11 @@ var _router := ScreenRouter.new()
 var _session := SessionRules.new()
 var _presenter := SessionPresentation.new()
 var _layout := StageLayout.new()
+
+# Уровень, с которого продолжит забег рестарт с катсцены: после поражения —
+# текущий уровень, после LEVEL COMPLETE — следующий (level_balance.md §1).
+# Ставит _on_run_finished, читает _on_lose_restart.
+var _resume_level: int = SessionRules.FIRST_PLAYABLE_LEVEL
 
 var _terminal_font: Font = null
 var _terminal_font_bold: Font = null
@@ -109,13 +114,14 @@ func _ready() -> void:
 
 	_hud.attach(self)
 	_hud.terminal_font = _terminal_font
-	_hud.create_bars(SessionRules.MAX_TIME, float(SessionRules.WIN_COMBO))
+	_hud.create_bars(Levels.time_limit(SessionRules.FIRST_PLAYABLE_LEVEL),
+			float(Levels.target(SessionRules.FIRST_PLAYABLE_LEVEL)))
 
 	_fxd.settings = _settings
 	_fxd.setup_overlay(self)
 	_fxd.fx.attach_master_bus()
 	_music.attach(self)
-	_hud.build_debug_menu(_on_debug_start_combo)
+	_hud.build_debug_menu(_on_debug_start_level)
 	_hud.build_pause_indicator()
 	_hud.build_error_overlay()
 	_hud.build_announce_overlay()
@@ -160,12 +166,9 @@ func _ready() -> void:
 	_presenter.quadrants = quadrants
 	_presenter.fx_director = _fxd
 	_layout.attach(field_grid, quadrants)
-	_presenter.layout = _layout
 	_session.presenter = _presenter
 	_session.host = self
-	_session.settings = _settings
 	_session.meta = _meta
-	_session.music = _music
 	_session.countdown_timer = countdown_timer
 	_session.garbage_timer = garbage_timer
 	_session.save_requested.connect(_save_settings)
@@ -178,7 +181,7 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	_fxd.process(delta, current_state == State.GAME, _session.combo, _session.mode, quadrants)
+	_fxd.process(delta, current_state == State.GAME, _session.level_index, _session.combo, quadrants)
 
 
 func _apply_sfx_volume() -> void:
@@ -204,8 +207,10 @@ func handle_answer(button: int) -> void:
 	_session.handle_answer(button)
 
 
-func start_game(initial_combo: int = -1, debug: bool = false) -> void:
-	_session.start_game(initial_combo, debug)
+# Публичное имя start_game сохранено контрактом проб и main-меню; аргумент 1 —
+# теперь номер уровня из Levels.LEVELS (-1 = последний выбранный старт).
+func start_game(level_index: int = -1, debug: bool = false) -> void:
+	_session.start_level(level_index, debug)
 
 
 func end_game(reason: String) -> void:
@@ -333,14 +338,14 @@ func _toggle_debug_menu() -> void:
 	_hud.debug_menu.visible = not _hud.debug_menu.visible
 
 
-func _on_debug_start_combo(c: int) -> void:
+func _on_debug_start_level(level_index: int) -> void:
 	# Debug-функция доступна только в отладочных сборках (см. KEY_F3 в _unhandled_input).
 	if not OS.is_debug_build():
 		return
 	SFX.key()
 	if _hud.debug_menu:
 		_hud.debug_menu.visible = false
-	start_game(c, true)
+	start_game(level_index, true)
 
 
 func _abort_game() -> void:
@@ -436,8 +441,10 @@ func _start_game_from_menu() -> void:
 	current_state = State.GAME
 	_router.clear_screen()
 	_set_game_visible(true)
-	# Старт с учётом купленного «пропуска этапа»; не наследует debug_start_combo.
-	start_game(_meta.skip_start_combo())
+	# Старый «пропуск этапа» из MetaStore из старта выведен: миграция
+	# покупок на новую магазин-систему Levels.SHOP — этап 3. Забег
+	# начинается с первого играбельного уровня.
+	start_game(SessionRules.FIRST_PLAYABLE_LEVEL)
 
 
 func _show_config_menu() -> void:
@@ -516,13 +523,21 @@ func _meta_buy(item: String) -> bool:
 
 
 # ---------- Катсцены (показывает ScreenRouter, данные — из забега) ----------
-func _on_run_finished(reason: String, stage_index: int, progress_pct: int) -> void:
-	if reason == "win":
-		_show_end_cutscene()
-	elif reason == "stage_complete":
-		_show_shift_complete(stage_index, progress_pct)
+# Аргумент 2 run_finished — номер уровня (старая семантика «индекс этапа»
+# выведена): LEVEL COMPLETE на последнем играбельном уровне = финал забега,
+# на остальных — экран continue со стартом следующего уровня.
+func _on_run_finished(reason: String, level_index: int, progress_pct: int) -> void:
+	var last: int = Levels.LEVELS.size() - 1
+	if reason == "level_complete":
+		if level_index >= last:
+			_show_end_cutscene()
+		else:
+			_resume_level = level_index + 1
+			_show_shift_complete(level_index, progress_pct)
 	else:
-		_show_lose_cutscene(reason, stage_index, progress_pct)
+		# fail_error / timeout / aborted: рестарт перезапускает ТЕКУЩИЙ уровень.
+		_resume_level = level_index
+		_show_lose_cutscene(reason, level_index, progress_pct)
 
 
 func _show_end_cutscene() -> void:
@@ -532,11 +547,11 @@ func _show_end_cutscene() -> void:
 	_router.show_end_cutscene(_session.run_bytes)
 
 
-func _show_lose_cutscene(reason: String, failed_stage: int, progress_pct: int) -> void:
+func _show_lose_cutscene(reason: String, failed_level: int, progress_pct: int) -> void:
 	_music.play("outro")
 	current_state = State.CUTSCENE
 	_set_game_visible(false)
-	_router.show_lose_cutscene(reason, failed_stage, progress_pct, _session.run_bytes, _meta.balance())
+	_router.show_lose_cutscene(reason, failed_level, progress_pct, _session.run_bytes, _meta.balance())
 
 
 func _on_lose_shop() -> void:
@@ -545,19 +560,21 @@ func _on_lose_shop() -> void:
 	_show_system_update()
 
 
-func _show_shift_complete(completed_stages: int, progress_pct: int) -> void:
+func _show_shift_complete(completed_level: int, progress_pct: int) -> void:
 	_music.play("outro")
 	current_state = State.CUTSCENE
 	_set_game_visible(false)
-	_router.show_shift_complete(completed_stages, progress_pct, _session.run_bytes)
+	_router.show_shift_complete(completed_level, progress_pct, _session.run_bytes)
 
 
 func _on_lose_restart() -> void:
 	current_state = State.GAME
 	_router.clear_screen()
 	_set_game_visible(true)
-	# Рестарт с учётом купленного «пропуска этапа» (ур.0 -> с нуля).
-	start_game(_meta.skip_start_combo())
+	# «Restart» после поражения = текущий уровень, «continue» после LEVEL
+	# COMPLETE = следующий: оба идут через restart_requested катсцены,
+	# различие задаёт _resume_level (см. _on_run_finished).
+	start_game(_resume_level)
 
 
 # ---------- Сохранение конфигурации ----------

@@ -72,12 +72,15 @@ func build(parent: Node) -> void:
 	parent.add_child(_panel)
 
 
-# Попап правил этапа. keys_line — строка с биндингами ответов (форматирует
+# Попап правил уровня. keys_line — строка с биндингами ответов (форматирует
 # вызывающий: про клавиатуру игрока HintPopup ничего не знает).
-func show_stage(mode: String, keys_line: String) -> void:
-	var idx := clampi(TaskGen.get_stage_index(mode), 1, TerminalScreen.STAGE_NAMES.size())
-	_show("ЭТАП %d — %s" % [idx, TerminalScreen.STAGE_NAMES[idx - 1]],
-		_rule_text(mode), keys_line, MODE_PRESSURES)
+# Заглушка до этапа 3: сигнатура переведена на индексы Levels, чтобы файл
+# компилировался после удаления этапных констант; в игру не подключён.
+func show_stage(level_index: int, keys_line: String) -> void:
+	var names: PackedStringArray = TerminalScreen.level_names()
+	var idx := clampi(level_index, 1, names.size())
+	_show("УРОВЕНЬ %d — %s" % [idx, names[idx - 1]],
+		_rule_text("letters"), keys_line, MODE_PRESSURES)
 
 
 # Новый забег: снять попап правил предыдущего (баннеры модификаторов — в main.gd).

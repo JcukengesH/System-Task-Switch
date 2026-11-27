@@ -103,11 +103,11 @@ func show_end_cutscene(bytes_earned: int) -> void:
 	transition_to(m)
 
 
-func show_lose_cutscene(reason: String, failed_stage: int, progress_pct: int,
+func show_lose_cutscene(reason: String, failed_level: int, progress_pct: int,
 		bytes_earned: int, bytes_balance: int) -> void:
 	var m: Variant = load("res://scripts/screens/lose_cutscene.gd").new()
 	m.reason = reason
-	m.failed_stage = failed_stage
+	m.failed_level = failed_level
 	m.progress_pct = progress_pct
 	m.bytes_earned = bytes_earned
 	m.bytes_balance = bytes_balance
@@ -117,9 +117,9 @@ func show_lose_cutscene(reason: String, failed_stage: int, progress_pct: int,
 	transition_to(m)
 
 
-func show_shift_complete(completed_stages: int, progress_pct: int, bytes_earned: int) -> void:
+func show_shift_complete(completed_level: int, progress_pct: int, bytes_earned: int) -> void:
 	var m: Variant = load("res://scripts/screens/shift_complete.gd").new()
-	m.completed_stages = completed_stages
+	m.completed_level = completed_level
 	m.progress_pct = progress_pct
 	m.bytes_earned = bytes_earned
 	m.restart_requested.connect(restart_requested.emit)

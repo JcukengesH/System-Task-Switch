@@ -1,54 +1,31 @@
 class_name SessionPresentation
 extends RefCounted
 # Презентация одного забега: содержимое квадрантов (ItemDisplay), числовые
-# индикаторы HUD (таймер/комбо/прогресс/байты), полноэкранные баннеры и
+# индикаторы HUD (таймер/очки/прогресс/байты), полноэкранные баннеры и
 # фидбек верного ответа. Правил забега не знает и состояния не держит —
 # все значения передаёт SessionRules при каждом вызове. Единственная память —
-# _mods_flashed: какие пороги модификаторов уже объявлены в текущем забеге
-# (сбрасывается на старте и после отката, вызывает его SessionRules).
-# Ноды не создаёт: витрина HUD нод — HudBuilder, квадранты приходят из сцены.
-
-# Короткие имена модификаторов: вспыхивают на весь экран при включении
-# (тот же приём, что большая цифра остатка ошибок).
-const MOD_FLASH_NAMES := {
-	"randomQuadrant": "ПОРЯДОК-",
-	"flip": "ПЕРЕВОРОТ+",
-	"inverse": "ИНВЕРСИЯ+",
-	"garbage": "ПОМЕХИ+",
-	"missingEdge": "ГРАНЬ-",
-	"mathExpression": "ПРИМЕР+",
-	"twoShapes": "ФИГУРА+",
-	"shuffle": "ДИСЛЕКСИЯ+",
-}
-
-# Частота применения эффекта переворота к буквам (порог включения —
-# в TaskGen.MOD_THRESHOLDS["letters"]["flip"]). Отдельный от Струпа рандома
-# баланс-рычаг: в stroop-флипе своя частота внутри TaskGen.
-const LETTERS_FX_CHANCE := 0.25
+# _mods_flashed: какие пороги модов ТЕКУЩЕГО уровня уже объявлены в забеге
+# (сбрасывается на старте уровня, вызывает SessionRules).
+# Имена и пороги модов — каталог Levels (старые MOD_FLASH_NAMES и чтение
+# TaskGen.MOD_THRESHOLDS выведены: дубль источника правды). Ноды не создаёт:
+# витрина HUD нод — HudBuilder, квадранты приходят из сцены. Геометрия поля
+# неизменна (сетка 2×2), её раскладкой рулит StageLayout напрямую из main.gd.
 
 var hud: HudBuilder            # полосы/метки/оверлеи — вывод значений
 var quadrants: Array = []      # ItemDisplay-узлы из Main.tscn
 var fx_director: FxDirector    # тряска поля на верном ответе
-var layout: StageLayout        # геометрия поля (2×2 / одно поле на экран)
 
-# Пороги модификаторов, уже объявленные баннером в текущем забеге.
+# Пороги модов уровня, уже объявленные баннером в текущем забеге.
 var _mods_flashed: Dictionary = {}
 
 
 # ---------- Квадранты ----------
 # Показывает задание в квадранте quad_index; prev_quadrant — квадрант прошлой
-# задачи (-1, если первой). combo нужен только порогу «переворота» букв —
-# отображение не принимает решений о правилах, величина приходит параметром.
-# Возвращает true, если выпал «мусор»: таймер реакции и waiting_for_garbage —
-# состояние забега, их заводит SessionRules.
-func show_item(item: Dictionary, quad_index: int, prev_quadrant: int, combo: int) -> bool:
-	# На одном поле виден только главный квадрант: задание в ином углу
-	# просто исчезло бы с экрана. Правила (SessionRules) обязаны передать
-	# нулевой индекс; чужой индекс = рассинхрон геометрии и правил, о нём кричим.
-	if quad_index != 0 and field() == StageLayout.Field.FULL:
-		push_warning("FULL-поле: квадрант %d невидим, взят главный 0" % quad_index)
-		quad_index = 0
-
+# задачи (-1, если первой). Эффект ПЕРЕВОРОТ+ — витринный: включён ли мод,
+# читается из item.active_mods (данные генератора), частота применения —
+# Levels.LETTERS_FX_CHANCE. Возвращает true, если выпал «мусор»: таймер
+# реакции и waiting_for_garbage — состояние забега, их заводит SessionRules.
+func show_item(item: Dictionary, quad_index: int, prev_quadrant: int) -> bool:
 	# Оптимизация: раньше трогались все 4 квадранта на каждое задание.
 	# Достаточно очистить предыдущий активный и подготовить новый.
 	if prev_quadrant >= 0 and prev_quadrant < quadrants.size() and prev_quadrant != quad_index:
@@ -70,23 +47,9 @@ func show_item(item: Dictionary, quad_index: int, prev_quadrant: int, combo: int
 				quad.show_text(item["display"], Color.BLACK, true)
 			else:
 				quad.show_text(item["display"], Color.WHITE, false)
-			# Порог «переворота» букв берём из единой таблицы модификаторов
-			# (TaskGen.MOD_THRESHOLDS), а не хардкодом; частота применения —
-			# именованная константа LETTERS_FX_CHANCE.
-			var flip_at: int = int(TaskGen.MOD_THRESHOLDS["letters"]["flip"])
-			if combo >= flip_at and randf() < LETTERS_FX_CHANCE:
-				quad.set_transform_effect(TaskGen.random_item(TaskGen.TRANSFORMS))
-		"shape":
-			var second: int = item["secondSides"] if item["twoShapes"] else -1
-			var mf: bool = item.get("missingFirst", false)
-			var ms: bool = item.get("missingSecond", false)
-			var dt: String = item.get("digitText", "")
-			quad.show_shape(item["sides"], item["digit"], dt, true, second, item["digitInFirst"], mf, ms)
-		"stroop":
-			var word_to_show: String = item["shuffledWord"] if item["shuffled"] else item["word"]
-			quad.show_stroop(word_to_show, item["colorValue"], item["inverse"])
-			if item["flip"]:
-				quad.set_transform_effect(TaskGen.random_item(TaskGen.TRANSFORMS))
+			var mods: Dictionary = item.get("active_mods", {}) as Dictionary
+			if bool(mods.get("flip", false)) and randf() < Levels.LETTERS_FX_CHANCE:
+				quad.set_transform_effect(String(TaskGen.random_item(TaskGen.TRANSFORMS)))
 
 	# Короткий «терминальный бип»: символ не просто появился — он отпечатался.
 	SFX.beep()
@@ -118,32 +81,18 @@ func _clear_quadrant(index: int) -> void:
 	prev.set_transform_effect("none")
 
 
-# ---------- Геометрия поля (2×2 / одно поле на весь экран) ----------
-# Что за геометрия нужна этапу — решает SessionRules; здесь только «как»:
-# снять содержимое и переложить рамки.
-func field() -> int:
-	if layout == null:
-		return StageLayout.Field.GRID
-	return layout.field()
-
-
-func set_field(f: int) -> void:
-	if layout == null:
-		return
-	clear_quadrants()
-	layout.set_field(f)
-
-
-# Ступенчатый морфинг поля. Длительность витрина не ждёт: вызывающий
-# сам держит таймер замороженным на StageLayout.FREEZE_TIME.
-func play_field_transition(f: int) -> void:
-	if layout == null:
-		return
-	clear_quadrants()
-	layout.transition_to(f)
-
-
 # ---------- Индикаторы HUD (тексты готовит здесь, значения даёт SessionRules) ----------
+# Пересборка полос под уровень на старте: длина таймера — time_limit уровня
+# (0 — таймера нет, полоса прячется; длины клампим к единице, чтобы StatBar
+# не делил на ноль), длина прогресса — цель уровня в очках. HudBuilder.
+# create_bars идемпотентен: старые StatBar снимаются сам.
+func rebind_bars(time_limit: float, target: int) -> void:
+	var combo_max: float = float(maxi(target, 1))
+	hud.create_bars(maxf(time_limit, 1.0), combo_max)
+	if hud.timer_bar:
+		hud.timer_bar.visible = time_limit > 0.0
+
+
 func set_pause_visible(v: bool) -> void:
 	if hud.pause_indicator:
 		hud.pause_indicator.visible = v
@@ -168,6 +117,9 @@ func flash_byte_gain(amount: int, balance: int, run: int, debug_run: bool) -> vo
 	hud.flash_byte_gain(amount, bytes_line(balance, run, debug_run))
 
 
+# TODO(этап 4а): большая цифра остатка ошибок — вызывающий (SessionRules)
+# вернётся вместе с backup-линейкой; сейчас метод без потребителей намеренно
+# сохранён как часть витрины.
 func flash_error_left(remaining: int) -> void:
 	hud.flash_error_number(remaining)
 
@@ -180,19 +132,18 @@ func bytes_line(balance: int, run: int, debug_run: bool) -> String:
 
 
 # ---------- Баннеры ----------
-# Первый переход порога модификатора за забег — белый баннер на весь экран.
-# Пороги, уже перескоченные на старте (F3-комбо), помечены объявленными
-# заранее и не сыпят баннерами подряд.
-func flash_new_modifiers(submode: String, c: int) -> void:
-	var thresholds: Dictionary = TaskGen.MOD_THRESHOLDS.get(submode, {})
+# Первый переход порога мода уровня за забег — белый баннер на весь экран.
+# Пороги, уже перескоченные на старте (reset_mod_flashes), не сыпят баннерами
+# подряд. Имена — Levels.MOD_NAMES_RU (тот же контракт ключей, что Levels.mods).
+func flash_new_modifiers(level_index: int, combo: int) -> void:
+	var thresholds: Dictionary = Levels.mods(level_index)
 	var items: Array = []
 	for key in thresholds:
-		var tag := submode + "/" + str(key)
-		if _mods_flashed.has(tag) or c < int(thresholds[key]):
+		if _mods_flashed.has(key) or combo < int(thresholds[key]):
 			continue
-		_mods_flashed[tag] = true
+		_mods_flashed[str(key)] = true
 		items.append({
-			"text": str(MOD_FLASH_NAMES.get(key, str(key))),
+			"text": str(Levels.MOD_NAMES_RU.get(key, str(key))),
 			"color": Color.WHITE,
 			"size": 150,
 		})
@@ -200,20 +151,12 @@ func flash_new_modifiers(submode: String, c: int) -> void:
 		hud.flash_announcements(items)
 
 
-# Отметить объявленными все пороги на уровне upto_combo и ниже: после
-# старта с высоким комбо и после отката урона (пороги выше текущего комбо
-# объявятся заново при следующем переходе — фидбек 2026-11-14).
-func reset_mod_flashes(upto_combo: int) -> void:
+# Отметить объявленными все пороги уровня на уровне upto_combo и ниже: так
+# старт (combo = 0 или F3-наследие) не получает шквал баннеров за пройденные
+# пороги — новые объявятся только при реальном переходе на этом забеге.
+func reset_mod_flashes(level_index: int, upto_combo: int) -> void:
 	_mods_flashed = {}
-	for submode in TaskGen.MOD_THRESHOLDS:
-		for key in TaskGen.MOD_THRESHOLDS[submode]:
-			if upto_combo >= int(TaskGen.MOD_THRESHOLDS[submode][key]):
-				_mods_flashed[str(submode) + "/" + str(key)] = true
-
-
-# Начало финального этапа: белый «ВСЁ+», затем красное «ОШИБКИ = 0».
-func flash_master_intro() -> void:
-	hud.flash_announcements([
-		{"text": "ВСЁ+", "color": Color.WHITE, "size": 220},
-		{"text": "ОШИБКИ = 0", "color": Color(0.9, 0.1, 0.1), "size": 150},
-	])
+	var thresholds: Dictionary = Levels.mods(level_index)
+	for key in thresholds:
+		if upto_combo >= int(thresholds[key]):
+			_mods_flashed[str(key)] = true
