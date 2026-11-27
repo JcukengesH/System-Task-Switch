@@ -1,5 +1,11 @@
 extends Node
 
+# Временная заглушка по документу «Новое направление игры» (28.11.2026):
+# на этапе переработки геймплея звук и музыка выключены полностью. Гасим
+# шину Master на уровне AudioServer — молчат и SFX, и MusicDeck (все
+# players сидят на Master). Включение аудио на этапе полировки = false.
+const MASTER_MUTE := true
+
 const SFX_DIR := "res://audio/sfx/"
 const KBD_FILES := ["kbd1.ogg", "kbd2.ogg", "kbd3.ogg", "kbd4.ogg", "kbd5.ogg"]
 const ERR_FILES := ["err1.ogg", "err2.ogg", "err3.ogg"]
@@ -35,6 +41,10 @@ var _beep_player: AudioStreamPlayer
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	if MASTER_MUTE:
+		var master_idx: int = AudioServer.get_bus_index("Master")
+		if master_idx >= 0:
+			AudioServer.set_bus_mute(master_idx, true)
 	for i in POOL_SIZE:
 		var p := AudioStreamPlayer.new()
 		p.bus = "Master"
