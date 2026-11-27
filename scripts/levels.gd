@@ -12,6 +12,11 @@ extends RefCounted
 # Цель Boot: 25 очков, без таймера, проигрыш невозможен (level_balance.md §1, doc).
 const BOOT_TARGET := 25
 
+# Первый играбельный уровень: индекс 0 — Boot (обучение, в забег не входит;
+# level_balance.md §1). Единая точка отсчёта для MetaStore.first_uncleared_level
+# и SessionRules.FIRST_PLAYABLE_LEVEL.
+const FIRST_PLAYABLE := 1
+
 # Уровни прогрессии; индекс элемента = номер уровня (0 = Boot).
 # Поля: id — машинный идентификатор; title — баннерное имя;
 # target — очков до победы; time_limit — секунд, 0.0 = без таймера (только Boot);
@@ -113,7 +118,8 @@ const SHOP: Array[Dictionary] = [
 	{
 		"key": "bytes_plus", "name": "bytes+", "max_level": 4,
 		"prices": PRICE_PLACEHOLDER,
-		# Байт за верный ответ = 1 + уровень (база 1 — черновик, наследует Meta.BYTE_RATES).
+		# Байт за верный ответ = 1 + уровень (база 1 — черновик; повторяет
+		# курс удалённой этапной меты letters=1, level_balance.md §5).
 		"desc": "Байтов за верный ответ: 1 + уровень (2–5).",
 	},
 	{
@@ -141,6 +147,23 @@ const SHOP: Array[Dictionary] = [
 		"desc": "Длина цепочки автоответов: ур.n = n символов.",
 	},
 ]
+
+# ---------- Значения эффектов товаров (level_balance.md §5, черновик) ----------
+# Формулы эффектов (уровень покупки 0..4). Числа живут здесь, MetaStore их
+# только применяет (единый источник правды, GODOT_RULES §10.4).
+
+# Байтов за верный ответ = BYTE_GAIN_BASE + BYTE_GAIN_STEP * уровень bytes+.
+const BYTE_GAIN_BASE := 1      # база (ур.0); курс наследует старый BYTE_RATES["letters"]=1
+const BYTE_GAIN_STEP := 1      # +1 байт за уровень (1→5, §5)
+# Шанс дропа байта = BYTE_DROP_BASE + BYTE_DROP_STEP * уровень bytes%.
+const BYTE_DROP_BASE := 0.5    # база 50% (§5, черновик)
+const BYTE_DROP_STEP := 0.1    # +10% за уровень (до 90%, §5)
+# Шанс «чистого» символа без мода = CLEAN_CHANCE_STEP * уровень err% (база 0, §5).
+const CLEAN_CHANCE_STEP := 0.1
+# Шанс запуска цепочки после верного ответа = CHAIN_CHANCE_STEP * уровень chain%
+# (база 0, §5; длина цепочки = уровень chain+, см. CHAIN_ANSWER_DELAY).
+const CHAIN_CHANCE_STEP := 0.05
+
 
 # ---------- Шансы применения модов (переезжают в этот каталог) ----------
 

@@ -54,6 +54,10 @@ func save_settings(meta: MetaStore) -> void:
 	cfg.set_value("video", "crt", crt_enabled)
 	cfg.set_value("video", "music_fx", music_fx_enabled)
 	cfg.set_value("video", "reactivity", fx_reactivity)
+	# Формат сохранений v2 (этап 3): cfg.load выше подгружает файл со старыми
+	# ключами [meta] (stage_*/tolerance/rollback/skip/life_*), а миграции нет —
+	# секция вычищается целиком и перезаписывается ключами MetaStore v2.
+	cfg.erase_section("meta")
 	meta.save_to_cfg(cfg)
 	cfg.save(SETTINGS_PATH)
 
@@ -111,8 +115,9 @@ func _format_binding(e: InputEvent) -> String:
 	return "?"
 
 
-# Строка клавиш для попапа правил этапа (биндинги игрока). БЕЗ ПОТРЕБИТЕЛЕЙ
-# с 14.11: попапы HintPopup сняты с игры (R-021); хелпер удалится в F-зачистке.
+# Строка клавиш для попапа правил (биндинги игрока). БЕЗ ПОТРЕБИТЕЛЕЙ
+# с 14.11: попапы правил сняты с игры (R-021), модуль-заглушка удалён на
+# этапе 3; хелпер удалится в F-зачистке.
 func format_answer_keys() -> String:
 	return "ОТВЕТ: [1] → %s   [2] → %s" % [
 		_format_binding(binding_answer1), _format_binding(binding_answer2)

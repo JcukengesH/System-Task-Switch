@@ -32,8 +32,8 @@ var current_state: int = State.BOOT
 # сетка 2×2), поэтому здесь только ссылка на узел.
 @onready var field_grid: Control = get_node_or_null("Margin/VBox/Grid") as Control
 
-# Мета-прогрессия: байты, купленные модули/механики, очки за всё время.
-var _meta := MetaStore.new()      # байты/этапы/механики + правила покупок
+# Прогресс v2 (этап 3): байты, пройденные уровни, покупки магазина, статистика.
+var _meta := MetaStore.new()      # владелица прогресса + правила покупок
 
 # Музыка (intro->loop плееры, трек-лист, громкость).
 var _music := MusicDeck.new()
@@ -441,10 +441,11 @@ func _start_game_from_menu() -> void:
 	current_state = State.GAME
 	_router.clear_screen()
 	_set_game_visible(true)
-	# Старый «пропуск этапа» из MetaStore из старта выведен: миграция
-	# покупок на новую магазин-систему Levels.SHOP — этап 3. Забег
-	# начинается с первого играбельного уровня.
-	start_game(SessionRules.FIRST_PLAYABLE_LEVEL)
+	# Новый забег из меню стартует с первого непройденного уровня (v2, этап 3):
+	# на чистом прогрессе = L1, после зачистки уровней — следующий непройденный;
+	# все пройдены — снова L1. Рестарт после поражения идёт не отсюда,
+	# а через _on_lose_restart / _resume_level (текущий уровень).
+	start_game(_meta.first_uncleared_level())
 
 
 func _show_config_menu() -> void:
@@ -473,9 +474,9 @@ func _on_bindings_changed(e1: InputEvent, e2: InputEvent) -> void:
 
 
 func _on_progress_reset() -> void:
-	# Сброс касается только секции [meta] (байты, этапы, механики, очки):
-	# звук, CRT и биндинги игрока остаются. Экран CONFIG доступен из меню,
-	# активного забега в этот момент нет — пересчёт skip/tolerance не нужен.
+	# Сброс касается только секции [meta] (байты, пройденные уровни, покупки,
+	# статистика): звук, CRT и биндинги игрока остаются. Экран CONFIG доступен
+	# из меню, активного забега в этот момент нет — пересчёт эффектов не нужен.
 	_meta.reset()
 	_save_settings()
 	# Просивший экран сам покажет статус: контракт has_method("on_progress_reset").
@@ -506,8 +507,9 @@ func _on_debug_free_toggled() -> void:
 
 
 func _meta_buy(item: String) -> bool:
-	# Правила покупки — в MetaStore; здесь звук, сохранение и обновление витрины.
-	# В дебаг-«бесплатном» режиме — перевыбор уровня/снятие без байтов и гейтов.
+	# Правила покупки — в MetaStore (ключи v2 = Levels.SHOP); здесь звук,
+	# сохранение и обновление витрины. В дебаг-«бесплатном» режиме — цикл
+	# уровня покупки с перекатом в 0, без байтов и мимо can_buy.
 	var free_dbg: bool = _debug_free and OS.is_debug_build()
 	var ok := _meta.debug_toggle(item) if free_dbg else _meta.try_buy(item)
 	if ok:

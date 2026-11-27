@@ -13,8 +13,8 @@ extends RefCounted
 # заходят только через него.
 
 # Первый играбельный уровень: Boot (индекс 0) — обучение, в забег ещё не
-# входит (выбор уровней из сохранений — этап 3).
-const FIRST_PLAYABLE_LEVEL := 1
+# входит (выбор уровней из сохранений — этап 3). Источник — Levels.FIRST_PLAYABLE.
+const FIRST_PLAYABLE_LEVEL := Levels.FIRST_PLAYABLE
 
 # Окно реакции на мусор, с: засчитанное молчание (таймер сцены GarbageTimer).
 const GARBAGE_TIMEOUT := 0.75
@@ -35,7 +35,7 @@ signal save_requested()
 
 # ---------- Зависимости (заполняет main.gd) ----------
 var host: Node                 # владелец дерева: get_tree() для пауз/грейса
-var meta: MetaStore            # кошелёк байтов (старая мета до этапа 3)
+var meta: MetaStore            # владелица прогресса v2: байты, покупки, статистика
 var presenter: SessionPresentation  # витрина забега: квадранты/HUD/баннеры
 var countdown_timer: Timer
 var garbage_timer: Timer
@@ -150,9 +150,9 @@ func handle_answer(button: int) -> void:
 	if button == int(correct):
 		SFX.key()
 		combo += 1
-		# TODO(этап 4а): курс байтов из MetaStore (bytes+/bytes%); вызов
-		# Meta.record_answer выведен вместе со старой этапной статистикой
-		# (новый формат сохранений — этап 3). Пока жёстко 1 байт за очко.
+		# TODO(этап 4а): курс байтов — MetaStore.byte_gain()/byte_drop_chance()
+		# (bytes+/bytes%). Пока жёстко 1 байт за очко; старая этапная
+		# статистика ответов выведена (новый учёт — record_level_run в end_game).
 		# F3-забег — вне прогрессии: байты не начисляются, чтобы обход
 		# нельзя было перепутать с честным забегом.
 		var gained: int = 0 if debug_run else 1
@@ -270,11 +270,20 @@ func end_game(reason: String) -> void:
 
 	var progress_pct: int = _progress_pct()
 
-	# Зарплата забега уходит в общий кошелёк и сохраняется (старый MetaStore
-	# до этапа 3). run_bytes не обнуляем: катсцены печатают её как «SALARY»,
+	# Зарплата забега уходит в общий кошелёк и сохраняется (MetaStore v2).
+	# run_bytes не обнуляем: катсцены печатают её как «SALARY»,
 	# старт нового уровня сбросит.
 	if run_bytes > 0:
 		meta.add_bytes(run_bytes)
+	# Прогрессия v2 (этап 3): только фактические забеги — F3 (debug_run) вне
+	# статистики и не отмечает уровни пройденными.
+	if not debug_run:
+		# TODO(этап 4а): с backup+/backup% заменить бинарный счётчик на
+		# фактическое число ошибок забега (поле ошибок в SessionRules).
+		var run_errors: int = 1 if reason == "fail_error" else 0
+		meta.record_level_run(level_index, combo, run_errors, run_bytes)
+		if reason == "level_complete":
+			meta.mark_cleared(level_index)
 	save_requested.emit()
 
 	run_finished.emit(reason, level_index, progress_pct)
