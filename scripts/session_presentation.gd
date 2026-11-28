@@ -21,14 +21,20 @@ var fx_director: FxDirector    # тряска поля на верном отв�
 
 # Пороги модов уровня, уже объявленные баннером в текущем забеге.
 var _mods_flashed: Dictionary = {}
+# Активные твины ЗАТУХАНИЯ+ (индекс квадранта -> Tween, этап 5): один
+# квадрант — один твин; снятие при показе нового символа и очистке поля.
+var _fade_tweens: Dictionary = {}
 
 
 # ---------- Квадранты ----------
 # Показывает задание в квадранте quad_index; prev_quadrant — квадрант прошлой
 # задачи (-1, если первой). Эффект ПЕРЕВОРОТ+ — витринный: включён ли мод,
 # читается из item.active_mods (данные генератора), частота применения —
-# Levels.LETTERS_FX_CHANCE. Возвращает true, если выпал «мусор»: таймер
-# реакции и waiting_for_garbage — состояние забега, их заводит SessionRules.
+# Levels.LETTERS_FX_CHANCE. ЗАТУХАНИЕ+ — тоже витрина (твин непрозрачности);
+# поле display приходит уже финализированным под квадрант (ДУБЛЬ+ — решение
+# правил, TaskGen.finalize_display вызывается в SessionRules). Возвращает
+# true, если выпал «мусор»: таймер реакции и waiting_for_garbage — состояние
+# забега, их заводит SessionRules.
 func show_item(item: Dictionary, quad_index: int, prev_quadrant: int) -> bool:
 	# Оптимизация: раньше трогались все 4 квадранта на каждое задание.
 	# Достаточно очистить предыдущий активный и подготовить новый.
@@ -36,6 +42,9 @@ func show_item(item: Dictionary, quad_index: int, prev_quadrant: int) -> bool:
 		_clear_quadrant(prev_quadrant)
 
 	var quad: Variant = quadrants[quad_index]
+	# Снятие старого затухания до показа: символ без ЗАТУХАНИЕ+ обязан
+	# родиться непрозрачным, даже если прошлый знак в этом квадранте «догорел».
+	_stop_fade(quad_index)
 	quad.clear_item()
 	quad.set_transform_effect("none")
 	quad.set_active(true)
@@ -47,31 +56,81 @@ func show_item(item: Dictionary, quad_index: int, prev_quadrant: int) -> bool:
 			SFX.corrupted()
 			is_garbage = true
 		"letter":
-			if bool(item.get("is_chain", false)):
-				# Символ цепочки автоответов: зелёный (§1a п.4). Красного и
-				# переворота нет — генератор выдал его «чистым».
-				quad.show_text(item["display"], CHAIN_GREEN, false)
-			elif item["isRed"]:
-				quad.show_text(item["display"], Color.BLACK, true)
-			else:
-				quad.show_text(item["display"], Color.WHITE, false)
+			_render_letter(quad, item)
 			var mods: Dictionary = item.get("active_mods", {}) as Dictionary
 			if bool(mods.get("flip", false)) and randf() < Levels.LETTERS_FX_CHANCE:
 				quad.set_transform_effect(String(TaskGen.random_item(TaskGen.TRANSFORMS)))
+			# ЗАТУХАНИЕ+ (§1a, этап 5): символ гаснет за Levels.FADE_DURATION,
+			# слот остаётся активным — ответ по памяти. Гаснет content_root
+			# (публичное поле item_display; чужой файл не правим): глиф с
+			# черточкой 6/9 тускнеет целиком, фосфорный шлейф верного ответа
+			# (_ghost_label вне content_root) светит как обычно.
+			if bool(mods.get("fade", false)):
+				_start_fade(quad, quad_index)
 
 	# Короткий «терминальный бип»: символ не просто появился — он отпечатался.
 	SFX.beep()
 	return is_garbage
 
 
+# Чем рисуется буквенный символ (цепочка/красный/обычный) — общая витрина
+# показа и РЕРОЛ+-обновления (цветные решения отсюда в push_item_text).
+func _render_letter(quad: Variant, item: Dictionary) -> void:
+	if bool(item.get("is_chain", false)):
+		# Символ цепочки автоответов: зелёный (§1a п.4). Красного и
+		# переворота нет — генератор выдал его «чистым».
+		quad.show_text(item["display"], CHAIN_GREEN, false)
+	elif item["isRed"]:
+		quad.show_text(item["display"], Color.BLACK, true)
+	else:
+		quad.show_text(item["display"], Color.WHITE, false)
+
+
+# РЕРОЛ+: заменить содержимое уже показанного символа (тот же квадрант,
+# то же затухание) — без бипа, очистки и перевыбора трансформы: это не
+# новый показ, а жизнь текущего знака (§1a). Вызывает SessionRules.
+func push_item_text(item: Dictionary, quad_index: int) -> void:
+	if quad_index < 0 or quad_index >= quadrants.size():
+		return
+	var quad: Variant = quadrants[quad_index]
+	if not quad:
+		return
+	_render_letter(quad, item)
+
+
+# ЗАТУХАНИЕ+: плавное гашение знака на всё время жизни символа.
+func _start_fade(quad: Variant, quad_index: int) -> void:
+	var root: Variant = quad.content_root
+	if root == null:
+		return
+	_stop_fade(quad_index)
+	var tw: Tween = quad.create_tween()
+	tw.tween_property(root, "modulate:a", 0.0, Levels.FADE_DURATION)
+	_fade_tweens[quad_index] = tw
+
+
+# Снять затухание и вернуть непрозрачность (новый показ/очистка квадранта):
+# без этого следующий символ в квадранте родился бы невидимым.
+func _stop_fade(quad_index: int) -> void:
+	# У Dictionary нет pop (он у Array) — снятие через has/erase.
+	if _fade_tweens.has(quad_index):
+		var tw: Tween = _fade_tweens[quad_index] as Tween
+		_fade_tweens.erase(quad_index)
+		if tw != null and tw.is_valid():
+			tw.kill()
+	if quad_index < 0 or quad_index >= quadrants.size():
+		return
+	var quad: Variant = quadrants[quad_index]
+	if quad and quad.content_root != null:
+		quad.content_root.modulate = Color.WHITE
+
+
 # Итог забега / прерывание: снять содержимое со всех квадрантов.
+# Тип элемента — Variant: у item_display.gd нет class_name (файл чужой,
+# не правим), точный тип анализатору недоступен.
 func clear_quadrants() -> void:
-	for q in quadrants:
-		# Тип — Variant: у item_display.gd нет class_name (файл чужой, не правим),
-		# точный тип элемента недоступен анализатору — храним Variant.
-		q.clear_item()
-		q.set_active(false)
-		q.set_transform_effect("none")
+	for i in quadrants.size():
+		_clear_quadrant(i)
 
 
 func play_correct_feedback(quad_index: int) -> void:
@@ -83,6 +142,9 @@ func play_correct_feedback(quad_index: int) -> void:
 
 
 func _clear_quadrant(index: int) -> void:
+	# Снятие затухания — до очистки: следующий символ в квадранте обязан
+	# родиться непрозрачным (_stop_fade возвращает modulate = WHITE).
+	_stop_fade(index)
 	var prev: Variant = quadrants[index]
 	prev.clear_item()
 	prev.set_active(false)

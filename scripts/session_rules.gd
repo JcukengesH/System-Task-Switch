@@ -73,6 +73,9 @@ var debug_start_level: int = FIRST_PLAYABLE_LEVEL
 # а не двигать состояние нового (вход через F3-меню или ESC+рестарт).
 var _run_seq := 0
 var _answer_locked: bool = false
+# Счётчик показанных символов: гард реролл-надзирателя (этап 5) — тик
+# действует, только если загаданный символ всё ещё лежит в квадранте.
+var _item_id: int = 0
 
 
 # ---------- Старт уровня ----------
@@ -114,6 +117,10 @@ func start_level(level: int = -1, debug := false) -> void:
 	current_quadrant = -1
 	current_item = {}
 	waiting_for_garbage = false
+	# Этап 5: рестарт (F3) не звал clear и раньше, но теперь в квадранте мог
+	# оставаться дозагорающий символ ЗАТУХАНИЕ+ — снимаем поле сразу, пока
+	# первый показ нового забега не выбрал квадрант.
+	presenter.clear_quadrants()
 
 	# TODO(фаза звука): привязка треков к уровням (level_balance.md §6a п.4);
 	# до неё забег играет в тишине (SFX.MASTER_MUTE).
@@ -308,10 +315,51 @@ func toggle_pause() -> void:
 # реакции — состояние забега, поэтому заводим его тут, а не в витрине.
 func _apply_item(item: Dictionary, quad_index: int) -> void:
 	current_item = item
+	# Дублированный символ (§1a ДУБЛЬ+): витрина судит поле display, а его
+	# вид зависит от квадранта — финализация до показа (здесь известна и
+	# приманка: чужой класс на своём месте не рисуется).
+	_item_id += 1
+	item["id"] = _item_id
+	TaskGen.finalize_display(item, quad_index)
 	if presenter.show_item(item, quad_index, current_quadrant):
 		waiting_for_garbage = true
 		garbage_timer.start(GARBAGE_TIMEOUT)
 	current_quadrant = quad_index
+	_start_reroll_watch(item, _item_id)
+
+
+# РЕРОЛ+ (§1a, этап 5): раз в Levels.REROLL_PERIOD судимый знак активного
+# символа заменяется; ответ — по содержимому на момент нажатия, поэтому
+# пересчёт идёт в данных (TaskGen.reroll_item), а витрина только обновляет
+# глиф. Тайминг — на create_timer: как и автоответ цепочки, тик переживает
+# дебаг-паузу F4 (решение владельца 28.11, level_balance.md §6a п.7).
+# ЗАТУХАНИЕ+ замораживает рероллы после полного затухания: менять невидимый
+# знак нечестно — игрок отвечает по памяти о последнем видимом (черновик,
+# §6a п.8). Гарды: поколение забега, идентичность символа (id) и активность.
+func _start_reroll_watch(item: Dictionary, item_id: int) -> void:
+	var mods: Dictionary = item.get("active_mods", {}) as Dictionary
+	if not bool(mods.get("reroll", false)):
+		return
+	if String(item.get("type", "")) != "letter" or bool(item.get("is_chain", false)):
+		return
+	var run_seq := _run_seq
+	var fading: bool = bool(mods.get("fade", false))
+	var elapsed := 0.0
+	while true:
+		await host.get_tree().create_timer(Levels.REROLL_PERIOD).timeout
+		if not is_instance_valid(host) or run_seq != _run_seq or not active:
+			return
+		if int(current_item.get("id", -1)) != item_id:
+			return
+		elapsed += Levels.REROLL_PERIOD
+		# Coupling: порог сравнивает номинальные тики (elapsed) с FADE_DURATION —
+		# при тюнинге констант надо держать FADE_DURATION > REROLL_PERIOD, иначе
+		# рероллов на видимом символе не будет вовсе (первый тик ≥ порога).
+		if fading and elapsed >= Levels.FADE_DURATION:
+			return
+		TaskGen.reroll_item(current_item)
+		TaskGen.finalize_display(current_item, current_quadrant)
+		presenter.push_item_text(current_item, current_quadrant)
 
 
 func show_next_item() -> void:
