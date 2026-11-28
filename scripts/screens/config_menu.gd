@@ -2,7 +2,7 @@ extends TerminalScreen
 
 signal back_requested
 signal bindings_changed(answer1: InputEvent, answer2: InputEvent)
-signal settings_changed(volume: float, sfx_volume: float)
+signal settings_changed(volume: float, sfx_volume: float, crt_intensity: float)
 # Экран не знает, где лежит прогресс: сброс выполняет main, результат
 # возвращается сюда через on_progress_reset().
 signal progress_reset_requested
@@ -11,6 +11,7 @@ var binding1: InputEvent
 var binding2: InputEvent
 var music_volume: float = 0.8
 var sfx_volume: float = 0.8
+var crt_intensity: float = 1.0
 
 var _selected: int = 0
 var _options: Array = []
@@ -36,9 +37,10 @@ func set_bindings(e1: InputEvent, e2: InputEvent) -> void:
 	binding2 = e2
 
 
-func set_settings(volume: float, sfx_vol: float) -> void:
+func set_settings(volume: float, sfx_vol: float, crt: float = 1.0) -> void:
 	music_volume = volume
 	sfx_volume = sfx_vol
+	crt_intensity = clampf(crt, 0.0, 1.0)
 
 
 func _ready() -> void:
@@ -78,6 +80,7 @@ func _rebuild() -> void:
 		{"label": "ANSWER 2",            "value": "bind2",      "active": false, "suffix": " [" + _format_event(binding2) + "]"},
 		{"label": "MUSIC VOLUME",        "value": "volume",     "active": false, "suffix": "  [<] " + str(int(round(music_volume * 100.0))) + "% [>]"},
 		{"label": "SFX VOLUME",          "value": "sfx_volume", "active": false, "suffix": "  [<] " + str(int(round(sfx_volume * 100.0))) + "% [>]"},
+		{"label": "CRT EFFECT",          "value": "crt",        "active": false, "suffix": "  [<] " + str(int(round(crt_intensity * 100.0))) + "% [>]"},
 		# Сброс прогресса — последний пункт перед выходом: про него нельзя
 		# «промахнуться» колесом и он требует подтверждения.
 		{"label": "RESET PROGRESS",      "value": "reset_progress", "active": false, "suffix": "  [ENTER]"},
@@ -217,7 +220,7 @@ func _click_at(pos: Vector2) -> void:
 			_selected = i
 			_update_selection()
 			SFX.key()
-			if opt["value"] in ["volume", "sfx_volume"]:
+			if opt["value"] in ["volume", "sfx_volume", "crt"]:
 				_volume_click(lbl, pos, r)
 			else:
 				_select_option()
@@ -248,7 +251,7 @@ func _wheel_adjust(pos: Vector2, dir: int) -> void:
 		if not lbl.get_global_rect().has_point(pos):
 			continue
 		var v: String = _options[i]["value"]
-		if v != "volume" and v != "sfx_volume":
+		if v != "volume" and v != "sfx_volume" and v != "crt":
 			return
 		_selected = i
 		_update_selection()
@@ -266,6 +269,10 @@ func _adjust_current(dir: int) -> void:
 		_rebuild()
 	elif v == "sfx_volume":
 		sfx_volume = clampf(sfx_volume + delta, 0.0, 1.0)
+		emit_settings()
+		_rebuild()
+	elif v == "crt":
+		crt_intensity = clampf(crt_intensity + delta, 0.0, 1.0)
 		emit_settings()
 		_rebuild()
 
@@ -330,14 +337,14 @@ func _select_option() -> void:
 		SFX.error()
 		_dialog.open(_RESET_TITLE, _RESET_BODY, _RESET_YES, _RESET_NO)
 		return
-	if v == "volume" or v == "sfx_volume":
+	if v == "volume" or v == "sfx_volume" or v == "crt":
 		# Нажатие ENTER на строках-слайдерах ничего не делает,
 		# регулировка — только через ←/→, колесо или клик по [<]/[>].
 		return
 
 
 func emit_settings() -> void:
-	settings_changed.emit(music_volume, sfx_volume)
+	settings_changed.emit(music_volume, sfx_volume, crt_intensity)
 
 
 func _show_listening_hint() -> void:

@@ -175,6 +175,10 @@ func _apply_shift(quad: Variant, quad_index: int, text: String, mark: int) -> vo
 		if ov != null and is_instance_valid(ov):
 			ov.queue_free()
 		ov = Label.new()
+		# Имя-маркер: TextCorruptor не портит оверлей СМЕЩЕНИЯ+ (его строка
+		# «пробелы + знак» — координатная модель, смена глифа сдвинула бы
+		# выделенный ответ).
+		ov.name = "ShiftOverlay"
 		ov.set_anchors_preset(Control.PRESET_FULL_RECT)
 		ov.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		ov.vertical_alignment = VERTICAL_ALIGNMENT_CENTER

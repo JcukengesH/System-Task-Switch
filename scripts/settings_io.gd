@@ -11,10 +11,11 @@ const SETTINGS_PATH := "user://terminal_settings.cfg"
 var binding_answer1: InputEvent = null
 var binding_answer2: InputEvent = null
 # Настройки пользователя (сохраняются в SETTINGS_PATH). Секция [video]
-# выведена 28.11: CRT/музыкальные FX/реактивность удалены вместе с шейдерным
-# слоем до переработки (решение владельца) — старые ключи чистятся при сейве.
+# вернулась с CRT-переработкой (R-035): один ключ crt_intensity — тумблер
+# полноэкранного постпроцесса; ключи удалённого FX-слоя при сейве вычищаются.
 var music_volume: float = 0.8      # 0.0..1.0
 var sfx_volume: float = 0.8
+var crt_intensity: float = 1.0     # 0.0..1.0, master_intensity шейдера
 
 
 # ---------- Настройки управления ----------
@@ -27,6 +28,7 @@ func load_settings(meta: MetaStore) -> void:
 		binding_answer2 = _read_binding(cfg, "answer2", binding_answer2)
 		music_volume = clampf(cfg.get_value("audio", "volume", 0.8), 0.0, 1.0)
 		sfx_volume = clampf(cfg.get_value("audio", "sfx_volume", 0.8), 0.0, 1.0)
+		crt_intensity = clampf(cfg.get_value("video", "crt_intensity", 1.0), 0.0, 1.0)
 		meta.load_from_cfg(cfg)
 
 
@@ -47,12 +49,14 @@ func save_settings(meta: MetaStore) -> void:
 		cfg.set_value("input", "answer2_value", binding_answer2.keycode)
 	cfg.set_value("audio", "volume", music_volume)
 	cfg.set_value("audio", "sfx_volume", sfx_volume)
-	# Секция [video] (crt/music_fx/reactivity) выведена 28.11 вместе с
-	# шейдерным FX-слоем — старые ключи дописывать нечем, вычищаем целиком
-	# (тот же приём, что [meta] ниже; на несуществующей секции erase печатает
+	# Секция [video] — ключ v3.1 CRT (единственный потребитель — CrtDirector,
+	# R-035). Старые ключи снятого 28.11 FX-слоя (crt/music_fx/reactivity)
+	# дописывать нечем: секция вычищается целиком и пишется заново (тот же
+	# приём, что [meta] ниже; на несуществующей секции erase печатает
 	# ERROR, поэтому гейт has_section).
 	if cfg.has_section("video"):
 		cfg.erase_section("video")
+	cfg.set_value("video", "crt_intensity", crt_intensity)
 	# Формат сохранений v2 (этап 3): cfg.load выше подгружает файл со старыми
 	# ключами [meta] (stage_*/tolerance/rollback/skip/life_*), а миграции нет —
 	# секция вычищается целиком и перезаписывается ключами MetaStore v2.

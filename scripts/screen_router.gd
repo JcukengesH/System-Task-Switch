@@ -15,7 +15,7 @@ signal menu_action(action: String)
 signal restart_requested()
 signal shop_requested()
 signal bindings_changed(answer1: InputEvent, answer2: InputEvent)
-signal settings_changed(volume: float, sfx_volume: float)
+signal settings_changed(volume: float, sfx_volume: float, crt_intensity: float)
 signal debug_free_requested()
 # Сброс мета-прогресса из CONFIG: экран просит, выполняет main (он владеет
 # MetaStore и сохранением user://).
@@ -81,7 +81,7 @@ func show_unlock_stub(kind: String, snapshot: Dictionary, on_back: Callable) -> 
 func show_config(settings: SettingsIO) -> void:
 	var m: Variant = load("res://scripts/screens/config_menu.gd").new()
 	m.set_bindings(settings.binding_answer1, settings.binding_answer2)
-	m.set_settings(settings.music_volume, settings.sfx_volume)
+	m.set_settings(settings.music_volume, settings.sfx_volume, settings.crt_intensity)
 	m.back_requested.connect(main_menu_requested.emit)
 	m.bindings_changed.connect(bindings_changed.emit)
 	m.settings_changed.connect(settings_changed.emit)

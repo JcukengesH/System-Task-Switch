@@ -39,6 +39,12 @@ const ERROR_RETRY_GRACE := 0.15
 signal run_finished(reason: String, level_index: int, progress_pct: int)
 # Конфиг с обновлённым балансом байтов нужно сохранить на диск.
 signal save_requested()
+# Износ CRT-монитора (слушает CrtDirector): прогресс таймера забега 0..1
+# (1 = таймер истёк; на уровнях без таймера — всегда 0, Boot не «сбоит»).
+signal run_progress_changed(progress: float)
+# Засчитанная ошибка вне обучения (слушает CrtDirector): резкий импульс
+# аппаратного сбоя и всплеск порчи символов.
+signal run_error_committed()
 
 # ---------- Зависимости (заполняет main.gd) ----------
 var host: Node                 # владелец дерева: get_tree() для пауз/грейса
@@ -250,6 +256,10 @@ func _apply_error() -> String:
 	# фатальна и ничего не вычитает (таймера на Boot всё равно нет).
 	if Levels.no_lose(level_index):
 		return ""
+	# Монитор реагирует на живую ошибку: импульс сбоя + всплеск порчи глифов
+	# (витринный сигнал, слушает CrtDirector; до фатальности/вычета — оба
+	# исхода должны дать вспышку).
+	run_error_committed.emit()
 	if run_errors > meta.error_limit():
 		return "fail_error"
 	if time_limit > 0.0:
@@ -542,6 +552,11 @@ func update_timer_display() -> void:
 	# «врать» ни при каком значении; без таймера (Boot) поле остаётся нулевым.
 	timer_value = clampf(timer_value, 0.0, maxf(time_limit, 0.0))
 	presenter.push_timer(timer_value)
+	# Прогресс износа монитора (слушает CrtDirector): без таймера (Boot) — всегда 0.
+	if time_limit > 0.0:
+		run_progress_changed.emit(clampf(1.0 - timer_value / time_limit, 0.0, 1.0))
+	else:
+		run_progress_changed.emit(0.0)
 
 
 func update_combo_display() -> void:

@@ -53,6 +53,9 @@ var _layout := StageLayout.new()
 # Финалы забега, катсцены, разблокировки и входы в забег (долг №1 ARCHITECTURE,
 # этап 6+): маршрутизация вынесена из оркестратора, состояния остаются тут.
 var _flow := RunFlow.new()
+# CRT-оверлей (переработка FX-слоя, R-035): узел-дирижёр постпроцесса,
+# строит свой CanvasLayer; связан с сессией только сигналами ниже.
+var _crt: CrtDirector
 
 var _terminal_font: Font = null
 var _terminal_font_bold: Font = null
@@ -184,6 +187,22 @@ func _ready() -> void:
 	_session.garbage_timer = garbage_timer
 	_session.save_requested.connect(_save_settings)
 	_session.run_finished.connect(_flow.on_run_finished)
+
+	# CRT-постпроцесс (переработка снятого 28.11 FX-слоя): полноэкранный ЭЛТ
+	# + нарастающие с таймером аппаратные сбои. Дирижёр не знает правил
+	# забега — получает только витринные сигналы SessionRules; ошибки игрока
+	# дают импульс сбоя; мастер-сила — из настроек (CONFIGURATION).
+	_crt = CrtDirector.new()
+	_crt.name = "CrtDirector"
+	add_child(_crt)
+	for q in quadrants:
+		_crt.add_corruption_target(q.label)
+	_crt.add_corruption_target(_hud.bytes_label)
+	_crt.add_corruption_target(_hud.progress_label)
+	_crt.set_master_intensity(_settings.crt_intensity)
+	_session.run_progress_changed.connect(_crt.set_progress)
+	_session.run_error_committed.connect(_crt.on_error)
+	_session.run_finished.connect(_crt.on_run_finished)
 
 	update_timer_display()
 	update_combo_display()
@@ -464,11 +483,14 @@ func _show_config_menu() -> void:
 	_router.show_config(_settings)
 
 
-func _on_settings_changed(volume: float, sfx_vol: float) -> void:
+func _on_settings_changed(volume: float, sfx_vol: float, crt: float) -> void:
 	_settings.music_volume = clampf(volume, 0.0, 1.0)
 	_settings.sfx_volume = clampf(sfx_vol, 0.0, 1.0)
+	_settings.crt_intensity = clampf(crt, 0.0, 1.0)
 	_music.set_volume(_settings.music_volume)
 	_apply_sfx_volume()
+	if _crt != null and is_instance_valid(_crt):
+		_crt.set_master_intensity(_settings.crt_intensity)
 	_save_settings()
 
 
