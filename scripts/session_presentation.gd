@@ -76,14 +76,20 @@ func show_item(item: Dictionary, quad_index: int, prev_quadrant: int) -> bool:
 			# стал живым. Split сюда не доходит (ветка show_split_item).
 			var special := int(item.get("shift_mark", -1)) >= 0 \
 					or bool(item.get("is_common", false))
-			if not special and bool(mods.get("flip", false)) and randf() < Levels.LETTERS_FX_CHANCE:
+			# ДУБЛЬ+ × ПЕРЕВОРОТ+ не сосуществуют на символе (решение владельца
+			# 28.11, 2-я партия): трансформа унесла бы и судимый знак, и
+			# приманку — «место» дубля читалась бы неверно.
+			if not special and not bool(item.get("is_double", false)) \
+					and bool(mods.get("flip", false)) and randf() < Levels.LETTERS_FX_CHANCE:
 				quad.set_transform_effect(String(TaskGen.random_item(TaskGen.TRANSFORMS)))
 			# ЗАТУХАНИЕ+ (§1a, этап 5): символ гаснет за Levels.FADE_DURATION,
 			# слот остаётся активным — ответ по памяти. Гаснет content_root
-			# (публичное поле item_display; чужой файл не правим): глиф с
-			# черточкой 6/9 тускнеет целиком, фосфорный шлейф верного ответа
-			# (_ghost_label вне content_root) светит как обычно.
-			if not special and bool(mods.get("fade", false)):
+			# (публичное поле item_display; чужой файл не правим). Под
+			# РЕРОЛ+ (is_reroll) не гаснет: затухание × реролл исключены
+			# решением владельца 28.11 (невидимый знак менять нечестно, а
+			# гейт «fade активен → реролл молчит» убивал бы реролл на L3+).
+			if not special and not bool(item.get("is_reroll", false)) \
+					and bool(mods.get("fade", false)):
 				_start_fade(quad, quad_index)
 			# СМЕЩЕНИЕ+ (§1a, этап 6): ровно один знак символа красный —
 			# ответ по выделенному, без инверсии (решение уже в данных,
@@ -153,8 +159,8 @@ func show_split_item(item: Dictionary, q_letter: int, q_digit: int,
 # центрировании ставит знак ровно в свою ячейку; font/size берутся у
 # label сразу после show_text (он же их подобран). Оверлей — ребёнок
 # content_root, поэтому трансформы и затухание наследует; чужой файл не
-# тронут. При вспышке верного ответа (70 мс) красный лежит поверх
-# инверсии — принято черновиком (§6a п.9).
+# тронут. Витринная вспышка верного ответа (70 мс) снята 28.11 во 2-й партии
+# правок — конфликт «красный поверх инверсии» (§6a п.9) закрыт снятием.
 func _apply_shift(quad: Variant, quad_index: int, text: String, mark: int) -> void:
 	var root: Variant = quad.content_root
 	if root == null or mark < 0 or mark >= text.length():
@@ -226,15 +232,11 @@ func clear_quadrants() -> void:
 		_clear_quadrant(i)
 
 
-func play_correct_feedback(quad_index: int) -> void:
-	# Тряска поля (FxDirector.trigger_correct_shake) снята вместе с FX-слоем:
-	# шейдеры/глитчи отключены до переработки (решение владельца 28.11).
-	if quad_index >= 0 and quad_index < quadrants.size():
-		var q: Variant = quadrants[quad_index]
-		if q:
-			q.play_correct_feedback()
-
-
+# Витринный фидбек верного ответа снят решением владельца 28.11 (2-я партия):
+# белая плашка-«инверсия» на 70 мс делала невидимой черточку различения 6/9
+# (она красится в _label_color и под плашкой остаётся белой). Ответ теперь
+# подтверждают звук, продвижение символа и счёт; метод-посредник удалён —
+# единственный вызов был из SessionRules.handle_answer.
 func _clear_quadrant(index: int) -> void:
 	# Снятие затухания — до очистки: следующий символ в квадранте обязан
 	# родиться непрозрачным (_stop_fade возвращает modulate = WHITE).

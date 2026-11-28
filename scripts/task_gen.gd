@@ -68,7 +68,8 @@ static func random_item(arr: Array) -> Variant:
 # - inverse: при активном ИНВЕРСИЯ+ краснеет символ с шансом
 #   Levels.RED_CHANCE, ответ инвертируется в precomputed-полях;
 # - flip: в active_mods для витрины — сама подмена трансформы случайна
-#   у presentation (Levels.LETTERS_FX_CHANCE), на ответ не влияет;
+#   у presentation (Levels.LETTERS_FX_CHANCE), на ответ не влияет; на
+#   символе с ДУБЛЬ+ не применяется (гард витрины, решение владельца 28.11);
 # - special (этап 6, только L4): при активных СМЕЩЕНИЕ+/РАЗДЕЛЕНИЕ+/ОБЩЕЕ+
 #   ровно один из них выбирается равномерно (черновик §6a п.9) — символы
 #   этих модов несовместимы по смыслу.
@@ -115,6 +116,14 @@ static func generate_level_item(level_index: int, score: int,
 	# finalize_display) — выделенным оказался бы не судимый знак.
 	var is_double: bool = (bool(mods.get("double", false)) and not is_shift
 			and randf() < Levels.DOUBLE_CHANCE)
+	# РЕРОЛ+ (§1a, этап 5; решение владельца 28.11, 2-я партия): надзиратель
+	# крутит тик НЕ на каждом символе — бросок REROLL_CHANCE здесь, флаг
+	# is_reroll читает SessionRules._start_reroll_watch. Символ под рероллом
+	# не затухает (ЗАТУХАНИЕ+ × РЕРОЛ+ не сосуществуют — гашение витриной
+	# подавлено в SessionPresentation.show_item; приоритет у реролла, иначе
+	# на L3+ затухание выключало бы реролл совсем).
+	var is_reroll: bool = (bool(mods.get("reroll", false)) and not is_shift
+			and randf() < Levels.REROLL_CHANCE)
 	# Место 1 — буква (верхние квадранты), место 2 — цифра (нижние);
 	# красный символ инвертирует ответ на обеих позициях (§1a ИНВЕРСИЯ+).
 	var answer_top: int = 2 if is_vowel else 1
@@ -140,6 +149,7 @@ static func generate_level_item(level_index: int, score: int,
 		"display": letter + digit, "active_mods": mods, "level": level_index,
 		"answer_top": answer_top, "answer_bottom": answer_bottom,
 		"is_double": is_double,
+		"is_reroll": is_reroll,
 		"shift_mark": shift_mark,
 		"decoy_letter": String(random_item(LETTERS_ALL)) if is_double else letter,
 		"decoy_digit": String(random_item(DIGITS_ALL)) if is_double else digit,

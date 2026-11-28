@@ -177,6 +177,12 @@ func handle_answer(button: int) -> void:
 	var correct: Variant = TaskGen.correct_answer(current_item, current_quadrant)
 	if correct == null:
 		return
+	# РЕРОЛ+ «местное время койота» (решение владельца 28.11, 2-я партия):
+	# в окне REROLL_COYOTE после смены знака ответ по ПРЕДЫДУЩему знаку
+	# тоже верный — сносим планку, игрок не виноват в промахе на десятки мс.
+	var stale: Variant = _coyote_answer(current_quadrant)
+	if stale != null and button == int(stale):
+		correct = stale
 
 	if button == int(correct):
 		SFX.key()
@@ -186,9 +192,10 @@ func handle_answer(button: int) -> void:
 		# Время за верный ответ НЕ добавляется: таймер уровня только убывает
 		# (решение владельца, level_balance.md §7).
 
-		# Фидбек: вдавливаем символ и слегка крутим экран.
+		# Витринный фидбек (белая плашка-«вспышка» 70 мс) снят решением
+		# владельца 28.11 (2-я партия): под плашкой пропадала черточка 6/9.
+		# Пауза ANSWER_FEEDBACK_DELAY сохранена — темп смены символа не меняется.
 		_answer_locked = true
-		presenter.play_correct_feedback(current_quadrant)
 		var seq := _run_seq
 		await host.get_tree().create_timer(ANSWER_FEEDBACK_DELAY).timeout
 		# host жив (normal path: main не удаляется во время забега), но после
@@ -212,8 +219,9 @@ func handle_answer(button: int) -> void:
 
 
 # ---------- Эффекты покупок в забеге (уровень 4а) ----------
-# Верный ответ: очко уровня + байты (bytes+ — курс; bytes% — шанс дропа,
-# в базе 100% = доход детерминирован, решение владельца 28.11, §4/§5).
+# Верный ответ: очко уровня + байты (bytes+ — курс; bytes% — шанс дропа:
+# база 50% + 10%/уровень, решение владельца 28.11 2-й партии — прежняя
+# «детерминированная база 100%» отменена, §4/§5).
 # F3-забег — вне прогрессии: байты не начисляются,
 # чтобы обход нельзя было перепутать с честным забегом. Возвращает true,
 # если цель уровня ещё НЕ достигнута (бег продолжаться должен).
@@ -221,7 +229,8 @@ func _credit_correct_answer() -> bool:
 	combo += 1
 	var gained: int = 0
 	# Boot байтов не даёт (level_balance.md §4, черновик «нет» — §6a п.3 на
-	# подтверждение владельца); с 1-го уровня — курс bytes+ при броске дропа.
+	# подтверждение владельца); с 1-го уровня — шанс дропа byte_drop_chance(),
+	# курс bytes+ при выпавшем дропе.
 	if not debug_run and level_index >= FIRST_PLAYABLE_LEVEL \
 			and randf() < meta.byte_drop_chance():
 		gained = meta.byte_gain()
@@ -364,41 +373,57 @@ func _erase_split_residue(prev_item: Dictionary, keep_a: int, keep_b: int = -1) 
 # пересчёт идёт в данных (TaskGen.reroll_item), а витрина только обновляет
 # глиф. Тайминг — на create_timer: как и автоответ цепочки, тик переживает
 # дебаг-паузу F4 (решение владельца 28.11, level_balance.md §6a п.7).
-# ЗАТУХАНИЕ+ замораживает рероллы после полного затухания: менять невидимый
-# знак нечестно — игрок отвечает по памяти о последнем видимом (черновик,
-# §6a п.8). Гарды: поколение забега, идентичность символа (id) и активность.
+# Надзиратор ставится только на символы с флагом is_reroll (бросок
+# REROLL_CHANCE в генераторе — решение владельца 28.11, 2-я партия: мод как
+# прочие, не на каждом символе; спец-символы L4 не реролятся). Такой символ
+# не затухает (fade × reroll исключены на витрине), поэтому прежняя
+# заморозка «не менять невидимый знак» (сверка elapsed с FADE_DURATION)
+# выведена как недостижимая. Гарды: поколение забега, идентичность символа
+# (id) и активность.
 func _start_reroll_watch(item: Dictionary, item_id: int) -> void:
-	var mods: Dictionary = item.get("active_mods", {}) as Dictionary
-	if not bool(mods.get("reroll", false)):
+	if not bool(item.get("is_reroll", false)):
 		return
 	if String(item.get("type", "")) != "letter" or bool(item.get("is_chain", false)):
 		return
 	# Спец-символы L4 (этап 6) не реролятся: твин переписывает одноячеечное
 	# поле display, а split/common живут в двух половинах/длинной строке —
-	# витрина не синхронизируется. С кумулятивностью (решение владельца 28.11)
-	# связка РЕРОЛ+ × спец-моды живая на L4 — гард обязателен, а не страховка.
+	# витрина не синхронизируется. Генератор флаг им не выставляет — это
+	# защитный повтор (данные могут прийти и из future-путей).
 	if (bool(item.get("is_split", false))
 			or bool(item.get("is_common", false))
 			or int(item.get("shift_mark", -1)) >= 0):
 		return
 	var run_seq := _run_seq
-	var fading: bool = bool(mods.get("fade", false))
-	var elapsed := 0.0
 	while true:
 		await host.get_tree().create_timer(Levels.REROLL_PERIOD).timeout
 		if not is_instance_valid(host) or run_seq != _run_seq or not active:
 			return
 		if int(current_item.get("id", -1)) != item_id:
 			return
-		elapsed += Levels.REROLL_PERIOD
-		# Coupling: порог сравнивает номинальные тики (elapsed) с FADE_DURATION —
-		# при тюнинге констант надо держать FADE_DURATION > REROLL_PERIOD, иначе
-		# рероллов на видимом символе не будет вовсе (первый тик ≥ порога).
-		if fading and elapsed >= Levels.FADE_DURATION:
-			return
+		# «Местное время койота» (решение владельца 28.11, 2-я партия): до
+		# смены знака снимаем снимок судимых ответов — handle_answer ещё
+		# Levels.REROLL_COYOTE секунд принимает ответ по ПРЕДЫДУЩему знаку.
+		current_item["prev_answer_top"] = int(current_item["answer_top"])
+		current_item["prev_answer_bottom"] = int(current_item["answer_bottom"])
+		current_item["coyote_until"] = Time.get_ticks_msec() + int(Levels.REROLL_COYOTE * 1000.0)
 		TaskGen.reroll_item(current_item)
 		TaskGen.finalize_display(current_item, current_quadrant)
 		presenter.push_item_text(current_item, current_quadrant)
+
+
+# Ответ «койота» — судимый до последнего реролла, если окно активно; иначе
+# null. Ключ по позиции квадранта (верх судит букву, низ — цифру), как в
+# TaskGen.correct_answer.
+func _coyote_answer(quad: int) -> Variant:
+	if current_item.is_empty():
+		return null
+	var until: int = int(current_item.get("coyote_until", -1))
+	if until < 0 or Time.get_ticks_msec() >= until:
+		return null
+	var key := "prev_answer_top" if quad < 2 else "prev_answer_bottom"
+	if not current_item.has(key):
+		return null
+	return int(current_item[key])
 
 
 func show_next_item() -> void:
