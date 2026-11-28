@@ -71,8 +71,9 @@ static func random_item(arr: Array) -> Variant:
 #   у presentation (Levels.LETTERS_FX_CHANCE), на ответ не влияет; на
 #   символе с ДУБЛЬ+ не применяется (гард витрины, решение владельца 28.11);
 # - special (этап 6, только L4): при активных СМЕЩЕНИЕ+/РАЗДЕЛЕНИЕ+/ОБЩЕЕ+
-#   ровно один из них выбирается равномерно (черновик §6a п.9) — символы
-#   этих модов несовместимы по смыслу.
+#   каждый бросает свой шанс, из выпавших выбирается равномерно ровно один
+#   (решение владельца 28.11, 3-я партия; §6a п.9) — символы этих модов
+#   несовместимы по смыслу.
 static func generate_level_item(level_index: int, score: int,
 		force_clean: bool = false) -> Dictionary:
 	# force_clean (покупка err%, бросок — у SessionRules): моды считаются
@@ -124,6 +125,14 @@ static func generate_level_item(level_index: int, score: int,
 	# на L3+ затухание выключало бы реролл совсем).
 	var is_reroll: bool = (bool(mods.get("reroll", false)) and not is_shift
 			and randf() < Levels.REROLL_CHANCE)
+	# ЗАТУХАНИЕ+ (§1a, этап 5; решение владельца 28.11, 3-я партия): гаснет
+	# НЕ каждый символ после порога — бросок FADE_CHANCE здесь, флаг is_fade
+	# читает SessionPresentation.show_item (раньше витрина тушила всё подряд,
+	# «слишком часто»). Под РЕРОЛ+ и под меткой СМЕЩЕНИЯ+ не затухает
+	# (флаг не заводится — гашение × реролл исключены 2-й партией, shift ×
+	# fade гасит и витринный гард special, здесь — согласованность данных).
+	var is_fade: bool = (bool(mods.get("fade", false)) and not is_reroll
+			and not is_shift and randf() < Levels.FADE_CHANCE)
 	# Место 1 — буква (верхние квадранты), место 2 — цифра (нижние);
 	# красный символ инвертирует ответ на обеих позициях (§1a ИНВЕРСИЯ+).
 	var answer_top: int = 2 if is_vowel else 1
@@ -150,6 +159,7 @@ static func generate_level_item(level_index: int, score: int,
 		"answer_top": answer_top, "answer_bottom": answer_bottom,
 		"is_double": is_double,
 		"is_reroll": is_reroll,
+		"is_fade": is_fade,
 		"shift_mark": shift_mark,
 		"decoy_letter": String(random_item(LETTERS_ALL)) if is_double else letter,
 		"decoy_digit": String(random_item(DIGITS_ALL)) if is_double else digit,
@@ -157,14 +167,19 @@ static func generate_level_item(level_index: int, score: int,
 	return item
 
 
-# Один активный спец-мод L4 на символ: из включённых порогом выбирается
-# равномерно. Вне L4 (модов нет в каталоге) — всегда "". Черновик
-# равномерного выбора — level_balance.md §6a п.9.
+# Активные спец-моды L4: каждый бросает свой шанс (SHIFT/SPLIT/COMMON_CHANCE
+# — решение владельца 28.11, 3-я партия: раньше спец-мод шёл на каждом
+# символе от порога), из выпавших выбирается равномерно ровно один («один спец на
+# символ» сохранён). Вне L4 (модов нет в каталоге) — всегда "". Черновики
+# частот — level_balance.md §6a п.9.
 static func _l4_special(mods: Dictionary) -> String:
 	var pool: PackedStringArray = PackedStringArray()
-	for key in ["shift", "split", "common"]:
-		if bool(mods.get(key, false)):
-			pool.append(key)
+	if bool(mods.get("shift", false)) and randf() < Levels.SHIFT_CHANCE:
+		pool.append("shift")
+	if bool(mods.get("split", false)) and randf() < Levels.SPLIT_CHANCE:
+		pool.append("split")
+	if bool(mods.get("common", false)) and randf() < Levels.COMMON_CHANCE:
+		pool.append("common")
 	if pool.is_empty():
 		return ""
 	return String(random_item(pool))

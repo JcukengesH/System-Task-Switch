@@ -30,6 +30,11 @@ var _base_rotation: float = 0.0
 var _press_scale: float = 1.0
 # Текущий цвет глифа — нужен, чтобы вернуть его после инверсионной вспышки.
 var _label_color: Color = Color.WHITE
+# Стиль ИНВЕРСИЯ+ (жирный белый глиф, inv-ветка show_text) — черточка
+# различения 6/9 в этом стиле красится в чёрный, а не в цвет глифа
+# (решение владельца 28.11, 3-я партия: белая полоска на белом жирном
+# знаке не читалась).
+var _inverted_style: bool = false
 var _press_tween: Tween
 # Фосфорный шлейф верного ответа (CRT ghosting): точный дубликат самого знака.
 # TEXT — второй Label на той же базовой линии (_ghost_label), SHAPE — утолщённые
@@ -262,11 +267,13 @@ func show_text(text: String, color: Color, inv: bool = false) -> void:
 	if inv and font_bold:
 		label.add_theme_font_override("font", font_bold)
 		_label_color = Color.WHITE
+		_inverted_style = true
 		label.add_theme_color_override("font_color", Color.WHITE)
 	else:
 		if font_regular:
 			label.add_theme_font_override("font", font_regular)
 		_label_color = color
+		_inverted_style = false
 		label.add_theme_color_override("font_color", color)
 	label.add_theme_constant_override("outline_size", 0)
 	_fit_label_font_size()
@@ -283,7 +290,9 @@ func _update_digit_mark(text: String) -> void:
 	var mark: bool = text.length() == 2 and (text[1] == "6" or text[1] == "9")
 	_digit_mark.visible = mark
 	if mark:
-		_digit_mark.color = _label_color
+		# ИНВЕРСИЯ+: полоска чёрная поперёк жирного белого знака — белая на
+		# белом не читалась (решение владельца 28.11, 3-я партия).
+		_digit_mark.color = Color.BLACK if _inverted_style else _label_color
 		_place_digit_mark()
 
 

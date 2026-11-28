@@ -82,14 +82,16 @@ func show_item(item: Dictionary, quad_index: int, prev_quadrant: int) -> bool:
 			if not special and not bool(item.get("is_double", false)) \
 					and bool(mods.get("flip", false)) and randf() < Levels.LETTERS_FX_CHANCE:
 				quad.set_transform_effect(String(TaskGen.random_item(TaskGen.TRANSFORMS)))
-			# ЗАТУХАНИЕ+ (§1a, этап 5): символ гаснет за Levels.FADE_DURATION,
-			# слот остаётся активным — ответ по памяти. Гаснет content_root
+			# ЗАТУХАНИЕ+ (§1a, этап 5): гаснет только символ с флагом
+			# is_fade (бросок FADE_CHANCE в генераторе — решение владельца
+			# 28.11, 3-я партия: раньше тускнел каждый символ после порога).
+			# Слот остаётся активным — ответ по памяти. Гаснет content_root
 			# (публичное поле item_display; чужой файл не правим). Под
-			# РЕРОЛ+ (is_reroll) не гаснет: затухание × реролл исключены
-			# решением владельца 28.11 (невидимый знак менять нечестно, а
-			# гейт «fade активен → реролл молчит» убивал бы реролл на L3+).
+			# РЕРОЛ+ (is_reroll) не гаснет: флаг в генераторе не заводится,
+			# гард здесь — защитный повтор (затухание × реролл исключены
+			# решением владельца 28.11, 2-я партия).
 			if not special and not bool(item.get("is_reroll", false)) \
-					and bool(mods.get("fade", false)):
+					and bool(item.get("is_fade", false)):
 				_start_fade(quad, quad_index)
 			# СМЕЩЕНИЕ+ (§1a, этап 6): ровно один знак символа красный —
 			# ответ по выделенному, без инверсии (решение уже в данных,
