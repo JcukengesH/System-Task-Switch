@@ -9,12 +9,23 @@ var failed_level: int = 1
 var progress_pct: int = 0
 var bytes_earned: int = 0
 var bytes_balance: int = 0
+# Гейт магазина (решение владельца 28.11): ставит run_flow из
+# MetaStore.shop_unlocked(); до победы на L1 пункт «OPEN SYSTEM UPDATE»
+# не строится, индексы и клавиши-шорткаты сдвигаются за списком. Дефолт
+# false — отказ «забыли проставить» безопасен: магазин не протекает.
+var shop_unlocked: bool = false
 
-const ITEMS := ["RESTART PROTOCOL", "OPEN SYSTEM UPDATE", "RETURN TO MAIN MENU"]
+# Пункты меню: [метка, машинное действие].
+const ITEM_DEFS := [
+	["RESTART PROTOCOL", "restart"],
+	["OPEN SYSTEM UPDATE", "shop"],
+	["RETURN TO MAIN MENU", "menu"],
+]
 
 var _handled: bool = false
 var _input_enabled: bool = false
 var _item_labels: Array = []
+var _items: Array = []
 var _selected: int = 0
 var _menu_ready: bool = false
 
@@ -131,7 +142,11 @@ func _run() -> void:
 
 func _build_menu() -> void:
 	_item_labels.clear()
-	for i in ITEMS.size():
+	_items.clear()
+	for def: Array in ITEM_DEFS:
+		if String(def[1]) == "shop" and not shop_unlocked:
+			continue
+		_items.append(def)
 		_item_labels.append(add_line("", Color.WHITE, 24))
 	add_line("", Color.WHITE, 20)
 	add_line("  [W/S] SELECT   [ENTER] CONFIRM   [MOUSE] HOVER+CLICK   [ANY] QUICK RESTART",
@@ -146,7 +161,7 @@ func _update_selection() -> void:
 		if not is_instance_valid(lbl):
 			continue
 		var sel: bool = i == _selected
-		lbl.text = ("     [%d] " % (i + 1)) + ITEMS[i]
+		lbl.text = ("     [%d] " % (i + 1)) + String(_items[i][0])
 		set_inverted(lbl, sel, Color(0.7, 0.7, 0.7), true)
 		set_cursor_at(lbl, sel and _cursor_on)
 
@@ -158,7 +173,7 @@ func _on_cursor_blink() -> void:
 
 
 func _move(delta: int) -> void:
-	_selected = (_selected + delta + ITEMS.size()) % ITEMS.size()
+	_selected = (_selected + delta + _items.size()) % _items.size()
 	_update_selection()
 
 
@@ -178,20 +193,29 @@ func _hover_at(pos: Vector2) -> void:
 
 
 func _activate(idx: int) -> void:
-	if _handled or not _menu_ready:
+	if _handled or not _menu_ready or idx < 0 or idx >= _items.size():
 		return
 	_handled = true
 	# Гасим событие: клик-рестарт (он же кнопка ответа) не должен долететь
 	# до _unhandled_input игры после синхронного emit.
 	get_viewport().set_input_as_handled()
 	SFX.key()
-	match idx:
-		1:
+	match String(_items[idx][1]):
+		"shop":
 			shop_requested.emit()
-		2:
+		"menu":
 			_exit_to_menu()
 		_:
 			restart_requested.emit()
+
+
+# Активация по машинному действию: индексы списка плывут от гейта магазина
+# (KEY_ESCAPE / «любая клавиша» не должны зависеть от позиции).
+func _activate_action(action: String) -> void:
+	for i in _items.size():
+		if String(_items[i][1]) == action:
+			_activate(i)
+			return
 
 
 func _input(event: InputEvent) -> void:
@@ -213,10 +237,10 @@ func _input(event: InputEvent) -> void:
 			KEY_1, KEY_2, KEY_3:
 				_activate(event.keycode - KEY_1)
 			KEY_ESCAPE:
-				_activate(2)
+				_activate_action("menu")
 			_:
 				# Наследие старого экрана: любая прочая клавиша = быстрый рестарт.
-				_activate(0)
+				_activate_action("restart")
 		return
 
 	if event is InputEventMouseMotion:
@@ -244,7 +268,7 @@ func _input(event: InputEvent) -> void:
 			_activate(idx)
 		else:
 			# Клик по пустому месту = быстрый рестарт, как раньше.
-			_activate(0)
+			_activate_action("restart")
 
 
 func _exit_to_menu() -> void:

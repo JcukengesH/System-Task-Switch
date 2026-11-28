@@ -33,8 +33,9 @@ const TRANSFORMS := ["flip-h", "flip-v", "rotate-180"]
 
 
 # ---------- Правила модов (статические) ----------
-# Активный на текущем очке набор модов уровня: {ключ мода: true}.
-# Пороги — Levels.mods(level_index); ключи — контракт каталога.
+# Активный на текущем очке набор модов: {ключ мода: true}. Пороги —
+# Levels.mods(level_index) (кумулятивны: наследованные моды с 0, свои —
+# со своих порогов); ключи — контракт каталога.
 static func mods_active(level_index: int, score: int) -> Dictionary:
 	var mods := {}
 	var thresholds: Dictionary = Levels.mods(level_index)
@@ -83,8 +84,12 @@ static func generate_level_item(level_index: int, score: int,
 			parts.append(String(random_item(GARBAGE_SYMBOLS)))
 		return {"type": "garbage", "text": "".join(parts), "level": level_index, "active_mods": mods}
 
-	# Моды L4 (этап 6) — выбор одного специального на символ.
-	match _l4_special(mods):
+	# Моды L4 (этап 6) — выбор одного специального на символ. С кумулятивностью
+	# (решение владельца 28.11) спец-моды пересеклись с унаследованными модами
+	# прежних уровней: shift исключает ИНВЕРСИЯ+/ДУБЛЬ+ на своём символе
+	# (гарды в ветках ниже), split/common — ранние возвраты без них.
+	var special := _l4_special(mods)
+	match special:
 		"split":
 			return _make_split_item(level_index, mods)
 		"common":
@@ -94,12 +99,21 @@ static func generate_level_item(level_index: int, score: int,
 	var is_even := randf() < 0.5
 	var letter: String = String(random_item(VOWELS if is_vowel else CONSONANTS))
 	var digit: String = String(random_item(EVEN if is_even else ODD))
-	var is_red: bool = bool(mods.get("inverse", false)) and randf() < Levels.RED_CHANCE
+	var is_shift: bool = special == "shift"
+	# ИНВЕРСИЯ+ и СМЕЩЕНИЕ+ на одном символе исключены (§1a, MOD_DESCRIPTIONS):
+	# красный знак принадлежит метке, не инверсии. До кумулятивности пересечения
+	# не было (индексный L2 vs пороговый L4) — гард стал живым на L4.
+	var is_red: bool = (bool(mods.get("inverse", false)) and not is_shift
+			and randf() < Levels.RED_CHANCE)
 	# ДУБЛЬ+ (§1a, этап 5): символ дублирует судимый знак — в верхнем
 	# квадранте буква+буква (судим место 1), в нижнем цифра+цифра (судим
 	# место 2). Итоговое поле display финализируется при показе (тогда
 	# известен квадрант), приманки заводятся сразу и на символе живут.
-	var is_double: bool = (bool(mods.get("double", false))
+	# Под меткой СМЕЩЕНИЯ+ дубль подавлен: метка указывает знак (0 — буква,
+	# 1 — цифра), а в показанном дубле судимый знак занимает не своё место —
+	# сверху это приманка на позиции 1, снизу буква вообще вне поля (display
+	# finalize_display) — выделенным оказался бы не судимый знак.
+	var is_double: bool = (bool(mods.get("double", false)) and not is_shift
 			and randf() < Levels.DOUBLE_CHANCE)
 	# Место 1 — буква (верхние квадранты), место 2 — цифра (нижние);
 	# красный символ инвертирует ответ на обеих позициях (§1a ИНВЕРСИЯ+).
@@ -113,7 +127,7 @@ static func generate_level_item(level_index: int, score: int,
 	# знака по карте его класса (буква → гласная=2, цифра → чётная=2),
 	# квадрант ответа не меняет — оба precomputed-поля получают одно число.
 	var shift_mark := -1
-	if bool(mods.get("shift", false)):
+	if is_shift:
 		# Монетка «буква ИЛИ цифра» — равномерный выбор двух равноправных
 		# классов (природа как у is_vowel/is_even выше), не баланс-параметр.
 		shift_mark = randi() % 2

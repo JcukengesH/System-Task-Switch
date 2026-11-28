@@ -184,6 +184,8 @@ func complete_boot() -> void:
 
 
 # Разблокированные пост-победные экраны (порядок каталога) — пункты меню.
+# С 28.11 сюда попадает и магазин (unlocks L1 = «SYSTEM UPDATE»): не заглушка,
+# а живой экран — путь показа после победы у него свой (main._on_menu_action).
 # Логика «навсегда» (§6 п.5): состояние выводится из levels_cleared, своих
 # флагов в сохранении нет — сброс прогресса убирает пункты автоматически.
 func unlocked_screens() -> PackedStringArray:
@@ -195,6 +197,16 @@ func unlocked_screens() -> PackedStringArray:
 			if unlock != "":
 				out.append(unlock)
 	return out
+
+
+# Гейт магазина (решение владельца 28.11): «SYSTEM UPDATE» доступен навсегда
+# после победы на L1 — выводится из levels_cleared[SHOP_GATE_LEVEL], своих
+# флагов нет (§6 п.5, тот же источник, что у пункта меню). Потребитель —
+# экран поражения: с него магазин раньше открывался с первого же провала.
+func shop_unlocked() -> bool:
+	var cleared: Array = data["levels_cleared"]
+	var gate: int = Levels.SHOP_GATE_LEVEL
+	return gate >= 0 and gate < cleared.size() and bool(cleared[gate])
 
 
 # Первый непройденный играбельный уровень — старт нового забега из меню.

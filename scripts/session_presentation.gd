@@ -20,7 +20,6 @@ const SHIFT_RED := Color(0.9, 0.1, 0.1)
 
 var hud: HudBuilder            # полосы/метки/оверлеи — вывод значений
 var quadrants: Array = []      # ItemDisplay-узлы из Main.tscn
-var fx_director: FxDirector    # тряска поля на верном ответе
 
 # Пороги модов уровня, уже объявленные баннером в текущем забеге.
 var _mods_flashed: Dictionary = {}
@@ -68,14 +67,23 @@ func show_item(item: Dictionary, quad_index: int, prev_quadrant: int) -> bool:
 		"letter":
 			_render_letter(quad, item)
 			var mods: Dictionary = item.get("active_mods", {}) as Dictionary
-			if bool(mods.get("flip", false)) and randf() < Levels.LETTERS_FX_CHANCE:
+			# Спец-символы (СМЕЩЕНИЕ+/ОБЩЕЕ+, §1a этап 6) не тускнеют и не
+			# переворачиваются: трансформа уводит глиф из-под красного
+			# оверлея shift (метрики сняты до неё), а гашение triad/common
+			# читается хуже, чем обычный символ. До кумулятивности (решение
+			# владельца 28.11) связка была невозможна (fade/flip — чужие
+			# уровни), на L4 наследованные моды активны с порога 0 — гард
+			# стал живым. Split сюда не доходит (ветка show_split_item).
+			var special := int(item.get("shift_mark", -1)) >= 0 \
+					or bool(item.get("is_common", false))
+			if not special and bool(mods.get("flip", false)) and randf() < Levels.LETTERS_FX_CHANCE:
 				quad.set_transform_effect(String(TaskGen.random_item(TaskGen.TRANSFORMS)))
 			# ЗАТУХАНИЕ+ (§1a, этап 5): символ гаснет за Levels.FADE_DURATION,
 			# слот остаётся активным — ответ по памяти. Гаснет content_root
 			# (публичное поле item_display; чужой файл не правим): глиф с
 			# черточкой 6/9 тускнеет целиком, фосфорный шлейф верного ответа
 			# (_ghost_label вне content_root) светит как обычно.
-			if bool(mods.get("fade", false)):
+			if not special and bool(mods.get("fade", false)):
 				_start_fade(quad, quad_index)
 			# СМЕЩЕНИЕ+ (§1a, этап 6): ровно один знак символа красный —
 			# ответ по выделенному, без инверсии (решение уже в данных,
@@ -219,11 +227,12 @@ func clear_quadrants() -> void:
 
 
 func play_correct_feedback(quad_index: int) -> void:
+	# Тряска поля (FxDirector.trigger_correct_shake) снята вместе с FX-слоем:
+	# шейдеры/глитчи отключены до переработки (решение владельца 28.11).
 	if quad_index >= 0 and quad_index < quadrants.size():
 		var q: Variant = quadrants[quad_index]
 		if q:
 			q.play_correct_feedback()
-	fx_director.trigger_correct_shake()
 
 
 func _clear_quadrant(index: int) -> void:
@@ -296,9 +305,10 @@ func bytes_line(balance: int, run: int, debug_run: bool) -> String:
 
 
 # ---------- Баннеры ----------
-# Первый переход порога мода уровня за забег — белый баннер на весь экран.
-# Пороги, уже перескоченные на старте (reset_mod_flashes), не сыпят баннерами
-# подряд. Имена — Levels.MOD_NAMES_RU (тот же контракт ключей, что Levels.mods).
+# Первый переход порога мода за забег — белый баннер на весь экран. Пороги
+# каталога уровня теперь кумулятивны (Levels.mods): унаследованные с прошлых
+# уровней стоят на 0 и отмечаются объявленными на старте reset_mod_flashes —
+# баннерят только свои пороги при реальном переходе. Имена — Levels.MOD_NAMES_RU.
 func flash_new_modifiers(level_index: int, combo: int) -> void:
 	var thresholds: Dictionary = Levels.mods(level_index)
 	var items: Array = []

@@ -15,8 +15,7 @@ signal menu_action(action: String)
 signal restart_requested()
 signal shop_requested()
 signal bindings_changed(answer1: InputEvent, answer2: InputEvent)
-signal settings_changed(volume: float, sfx_volume: float, crt: bool,
-		music_fx: bool, reactivity: float)
+signal settings_changed(volume: float, sfx_volume: float)
 signal debug_free_requested()
 # Сброс мета-прогресса из CONFIG: экран просит, выполняет main (он владеет
 # MetaStore и сохранением user://).
@@ -82,7 +81,7 @@ func show_unlock_stub(kind: String, snapshot: Dictionary, on_back: Callable) -> 
 func show_config(settings: SettingsIO) -> void:
 	var m: Variant = load("res://scripts/screens/config_menu.gd").new()
 	m.set_bindings(settings.binding_answer1, settings.binding_answer2)
-	m.set_settings(settings.music_volume, settings.sfx_volume, settings.crt_enabled, settings.music_fx_enabled, settings.fx_reactivity)
+	m.set_settings(settings.music_volume, settings.sfx_volume)
 	m.back_requested.connect(main_menu_requested.emit)
 	m.bindings_changed.connect(bindings_changed.emit)
 	m.settings_changed.connect(settings_changed.emit)
@@ -122,13 +121,14 @@ func show_end_cutscene(bytes_earned: int, on_finish: Callable = Callable()) -> v
 
 
 func show_lose_cutscene(reason: String, failed_level: int, progress_pct: int,
-		bytes_earned: int, bytes_balance: int) -> void:
+		bytes_earned: int, bytes_balance: int, shop_unlocked: bool = false) -> void:
 	var m: Variant = load("res://scripts/screens/lose_cutscene.gd").new()
 	m.reason = reason
 	m.failed_level = failed_level
 	m.progress_pct = progress_pct
 	m.bytes_earned = bytes_earned
 	m.bytes_balance = bytes_balance
+	m.shop_unlocked = shop_unlocked
 	m.restart_requested.connect(restart_requested.emit)
 	m.menu_requested.connect(main_menu_requested.emit)
 	m.shop_requested.connect(shop_requested.emit)

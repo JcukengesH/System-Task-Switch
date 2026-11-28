@@ -2,7 +2,9 @@ extends TerminalScreen
 
 signal menu_action(action: String)
 
-const ITEMS := ["START", "CONFIGURATION", "SYSTEM UPDATE", "HELP", "EXIT"]
+# База без «SYSTEM UPDATE»: магазин — пункт разблокировки после победы на L1
+# (решение владельца 28.11, гейт в Levels.SHOP_*; каталожное поле unlocks L1).
+const ITEMS := ["START", "CONFIGURATION", "HELP", "EXIT"]
 
 # Список на показ: база ITEMS + пост-победные экраны перед EXIT (этап 4б,
 # level_balance.md §6 п.5: раз и навсегда после победы). Заполняется через
@@ -93,8 +95,9 @@ func _input(event: InputEvent) -> void:
 				SFX.key()
 			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9:
 				# Цифры выбираются и на цифровых клавишах, и над буквами
-				# (KEY_1..KEY_9 подряд); список теперь динамический — база 5
-				# пунктов + пост-победные экраны, диапазон 9 покрывает с запасом.
+				# (KEY_1..KEY_9 подряд); список теперь динамический — база 4
+				# пункта + пост-победные экраны (магазин после гейта L1),
+				# диапазон 9 покрывает с запасом.
 				var idx: int = event.keycode - KEY_1
 				if idx >= 0 and idx < _items.size():
 					_selected = idx

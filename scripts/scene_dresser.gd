@@ -29,7 +29,7 @@ static func apply_terminal_theme(quadrants: Array) -> Array[Font]:
 		font_bold = font
 
 	# Квадранты — массив узлов без class_name (чужой item_display.gd);
-	# нетипизированный обход — проектная конвенция (fx_director/stage_layout).
+	# нетипизированный обход — проектная конвенция (stage_layout).
 	for q in quadrants:
 		q.set_fonts(font, font_bold)
 	var pair: Array[Font] = [font, font_bold]

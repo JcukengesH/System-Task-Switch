@@ -1,6 +1,6 @@
 class_name HudBuilder
 extends RefCounted
-# Игровой HUD: верхние полосы, счётчики байтов/прогресса, VU-метр, оверлеи
+# Игровой HUD: верхние полосы, счётчики байтов/прогресса, оверлеи
 # ошибки и баннеров, дебаг-меню F3 (сборка сетки — в DebugMenuUi). Ноды не
 # лежат в сцене — создаются здесь и вешаются на main (порядок в дереве =
 # порядок отрисовки).
@@ -11,7 +11,6 @@ var timer_bar: StatBar
 var combo_bar: StatBar
 var bytes_label: Label
 var progress_label: Label
-var vu_label: Label
 var debug_menu: PanelContainer
 var pause_indicator: Label
 var error_overlay: Label
@@ -79,21 +78,6 @@ func build_meta_hud() -> void:
 	bytes_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bytes_label.visible = false
 	_host.add_child(bytes_label)
-
-	# ASCII VU-метр спектра — «стрелочный индикатор» справа от счётчика байтов.
-	vu_label = Label.new()
-	vu_label.name = "VULabel"
-	vu_label.anchor_top = 1.0
-	vu_label.anchor_bottom = 1.0
-	vu_label.offset_left = 272
-	vu_label.offset_top = -50.0
-	vu_label.offset_right = 620
-	vu_label.offset_bottom = -30.0
-	vu_label.add_theme_font_size_override("font_size", 13)
-	vu_label.add_theme_color_override("font_color", Color(0.6, 0.6, 0.6))
-	vu_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vu_label.visible = false
-	_host.add_child(vu_label)
 
 	progress_label = Label.new()
 	progress_label.name = "ProgressLabel"
@@ -258,8 +242,9 @@ func _set_announce(it: Dictionary) -> void:
 
 
 # ---------- Видимость игрового HUD (Margin двигает вызывающий) ----------
-# vu_gate — music_fx_enabled: VU-метр live только при включённых FX-от-музыки.
-func set_game_nodes_visible(v: bool, vu_gate: bool) -> void:
+# VU-метр снят вместе с FX-слоем (решение владельца 28.11: шейдеры/глитчи
+# до переработки отключены; стрелку двигал FxDirector по спектру SpectrumFx).
+func set_game_nodes_visible(v: bool) -> void:
 	if timer_bar:
 		timer_bar.visible = v
 	if combo_bar:
@@ -268,8 +253,6 @@ func set_game_nodes_visible(v: bool, vu_gate: bool) -> void:
 		error_overlay.visible = false
 	if bytes_label:
 		bytes_label.visible = v
-	if vu_label:
-		vu_label.visible = v and vu_gate
 	if progress_label:
 		progress_label.visible = v
 

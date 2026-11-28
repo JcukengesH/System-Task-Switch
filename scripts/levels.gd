@@ -5,7 +5,7 @@ extends RefCounted
 # числам (аналог Meta для старой меты). Числа и правила — из
 # docs/level_balance.md (утверждён 28.11.2026).
 # Файл этапа 1 рефакторинга; интегрирован в забег на этапе 2 (SessionRules/
-# TaskGen/SessionPresentation/FxDirector читают только этот каталог).
+# TaskGen/SessionPresentation читают только этот каталог).
 # Заменил SessionPresentation.MOD_FLASH_NAMES и TaskGen.MOD_THRESHOLDS
 # (имена модов ниже — тот же контракт ключей, что mods в генераторе).
 
@@ -16,6 +16,13 @@ const BOOT_TARGET := 25
 # level_balance.md §1). Единая точка отсчёта для MetaStore.first_uncleared_level
 # и SessionRules.FIRST_PLAYABLE_LEVEL.
 const FIRST_PLAYABLE := 1
+
+# Магазин «SYSTEM UPDATE»: метка разблокировки и гейт (решение владельца 28.11:
+# доступен навсегда только после победы на L1, а не с первого меню).
+# Метка — пункт меню и действие _on_menu_action (нижний регистр); индекс
+# гейта обязан совпадать с уровнем, чьё поле "unlocks" несёт метку (L1).
+const SHOP_UNLOCK := "SYSTEM UPDATE"
+const SHOP_GATE_LEVEL := 1
 
 # Уровни прогрессии; индекс элемента = номер уровня (0 = Boot).
 # Поля: id — машинный идентификатор; title — баннерное имя;
@@ -36,6 +43,10 @@ const LEVELS: Array[Dictionary] = [
 	{
 		"id": "l1", "title": "MAIN SYSTEM", "target": 100, "time_limit": 300.0,
 		# Пороги doc: 33 и 66 очков = 33%/66% цели (level_balance.md §1).
+		# unlocks — гейт магазина (решение владельца 28.11): после победы
+		# «SYSTEM UPDATE» встаёт в меню навсегда; экран не заглушка, а живой,
+		# поэтому немедленный показ после победы RunFlow подавляет.
+		"unlocks": SHOP_UNLOCK,
 		"mods": {"randomQuadrant": 33, "flip": 66},
 	},
 	{
@@ -200,9 +211,9 @@ const RED_CHANCE := 0.2
 # не задана: «символ может быть»; утвердить прогонами, level_balance.md §6a п.8).
 const DOUBLE_CHANCE := 0.5
 # Задержка автоответа в цепочке, сек: игра сама засчитывает верный
-# ответ через 0.5 с после появления зелёного символа (решение владельца,
-# level_balance.md §1a п.4).
-const CHAIN_ANSWER_DELAY := 0.5
+# ответ через 0.2 с после появления зелёного символа (решение владельца
+# 28.11, ускорено с 0.5; level_balance.md §1a п.4).
+const CHAIN_ANSWER_DELAY := 0.2
 # Полное затухание символа, сек (level_balance.md §1a, doc).
 const FADE_DURATION := 1.5
 # Период замены буквы/цифры в РЕРОЛ+, сек (level_balance.md §1a).
@@ -250,9 +261,24 @@ static func unlocks_for(i: int) -> String:
 	return String(level(i).get("unlocks", ""))
 
 
-# Пороги модов уровня: {ключ мода: очки}. Пустой словарь при некорректном индексе.
+# Пороги модов уровня: {ключ мода: очки}. НАКОПИТЕЛЬНО (решение владельца
+# 28.11, level_balance.md §1a): на уровне i действуют моды всех пройденных
+# уровней со старта (порог 0) плюс свои — с каталожными порогами. Пустой
+# словарь при некорректном индексе.
 static func mods(i: int) -> Dictionary:
-	return level(i).get("mods", {}) as Dictionary
+	if i < 0 or i >= LEVELS.size():
+		push_warning("Levels.mods: индекс %d вне диапазона 0..%d" % [i, LEVELS.size() - 1])
+		return {}
+	var out := {}
+	# Boot (0) модов не имеет; перебираем уровни FIRST_PLAYABLE..i.
+	for j in range(FIRST_PLAYABLE, i + 1):
+		var thresholds: Dictionary = level(j).get("mods", {}) as Dictionary
+		for key in thresholds:
+			# Наследованный порог — 0 (с старта); свои пороги последнего
+			# уровня не затираются (ключ в каталоге уникален, перезапись —
+			# только страховка от будущего дубля).
+			out[key] = 0 if j < i else int(thresholds[key])
+	return out
 
 
 # Товар магазина по ключу (см. SHOP). При неизвестном ключе — {} + предупреждение.

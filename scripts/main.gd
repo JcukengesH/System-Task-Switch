@@ -3,7 +3,7 @@ extends Control
 # модулей и тонкие фасады публичного контракта (Main.tscn и проб
 # tools/probe_state.md обращаются именно сюда).
 # Правила забега — SessionRules (витрина забега — SessionPresentation),
-# маршрутизация финалов/входов в забег — RunFlow, CRT/FX-слои — FxDirector,
+# маршрутизация финалов/входов в забег — RunFlow,
 # экраны — ScreenRouter, HUD-ноды — HudBuilder, конфиг user:// — SettingsIO.
 # Мета-прогрессия — MetaStore, музыка — MusicDeck. Попапы-подсказки из игры
 # убраны (фидбек 2026-11-14): объявление — только белыми баннерами (HudBuilder).
@@ -46,7 +46,6 @@ var _debug_free: bool = false
 # типизированные вызовы и сигналы.
 var _settings := SettingsIO.new()
 var _hud := HudBuilder.new()
-var _fxd := FxDirector.new()
 var _router := ScreenRouter.new()
 var _session := SessionRules.new()
 var _presenter := SessionPresentation.new()
@@ -119,22 +118,16 @@ func _ready() -> void:
 	_hud.create_bars(Levels.time_limit(SessionRules.FIRST_PLAYABLE_LEVEL),
 			float(Levels.target(SessionRules.FIRST_PLAYABLE_LEVEL)))
 
-	_fxd.settings = _settings
-	_fxd.setup_overlay(self)
-	_fxd.fx.attach_master_bus()
 	_music.attach(self)
 	_hud.build_debug_menu(_on_debug_start_level)
 	_hud.build_pause_indicator()
 	_hud.build_error_overlay()
 	_hud.build_announce_overlay()
 	_hud.build_meta_hud()
-	_fxd.vu_label = _hud.vu_label
 	SceneDresser.set_game_input_transparent(self)
 	_margin = get_node_or_null("Margin")
-	_fxd.margin = _margin
 	_music.set_volume(_settings.music_volume)
 	_apply_sfx_volume()
-	_fxd.apply_crt_setting()
 
 	# Применяем шрифт ко ВСЕМУ дереву (включая динамически созданные ноды).
 	if _terminal_font:
@@ -183,7 +176,6 @@ func _ready() -> void:
 	# решает, что показать, презентатор знает как.
 	_presenter.hud = _hud
 	_presenter.quadrants = quadrants
-	_presenter.fx_director = _fxd
 	_layout.attach(field_grid, quadrants)
 	_session.presenter = _presenter
 	_session.host = self
@@ -197,10 +189,6 @@ func _ready() -> void:
 	update_combo_display()
 
 	_show_boot_screen()
-
-
-func _process(delta: float) -> void:
-	_fxd.process(delta, current_state == State.GAME, _session.level_index, _session.combo, quadrants)
 
 
 func _apply_sfx_volume() -> void:
@@ -383,7 +371,7 @@ func _set_game_visible(v: bool) -> void:
 	_touch_down = false
 	if _margin:
 		_margin.visible = v
-	_hud.set_game_nodes_visible(v, _settings.music_fx_enabled)
+	_hud.set_game_nodes_visible(v)
 	if not v:
 		# F3-меню живёт только в геймплее: при любом выходе из него
 		# (проигрыш, катсцена, меню) убираем — фидбек 2026-11-14: меню
@@ -476,17 +464,11 @@ func _show_config_menu() -> void:
 	_router.show_config(_settings)
 
 
-func _on_settings_changed(volume: float, sfx_vol: float, crt: bool,
-		music_fx: bool, reactivity: float) -> void:
+func _on_settings_changed(volume: float, sfx_vol: float) -> void:
 	_settings.music_volume = clampf(volume, 0.0, 1.0)
 	_settings.sfx_volume = clampf(sfx_vol, 0.0, 1.0)
-	_settings.fx_reactivity = clampf(reactivity, 0.0, 1.0)
-	_settings.crt_enabled = crt
-	_settings.music_fx_enabled = music_fx
 	_music.set_volume(_settings.music_volume)
 	_apply_sfx_volume()
-	_fxd.apply_crt_setting()
-	_fxd.apply_music_fx_setting(quadrants)
 	_save_settings()
 
 
@@ -498,7 +480,7 @@ func _on_bindings_changed(e1: InputEvent, e2: InputEvent) -> void:
 
 func _on_progress_reset() -> void:
 	# Сброс касается только секции [meta] (байты, пройденные уровни, покупки,
-	# статистика): звук, CRT и биндинги игрока остаются. Экран CONFIG доступен
+	# статистика): звук и биндинги игрока остаются. Экран CONFIG доступен
 	# из меню, активного забега в этот момент нет — пересчёт эффектов не нужен.
 	_meta.reset()
 	_save_settings()

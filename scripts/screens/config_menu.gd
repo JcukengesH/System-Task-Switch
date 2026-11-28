@@ -2,8 +2,7 @@ extends TerminalScreen
 
 signal back_requested
 signal bindings_changed(answer1: InputEvent, answer2: InputEvent)
-signal settings_changed(volume: float, sfx_volume: float, crt: bool,
-		music_fx: bool, reactivity: float)
+signal settings_changed(volume: float, sfx_volume: float)
 # Экран не знает, где лежит прогресс: сброс выполняет main, результат
 # возвращается сюда через on_progress_reset().
 signal progress_reset_requested
@@ -12,9 +11,6 @@ var binding1: InputEvent
 var binding2: InputEvent
 var music_volume: float = 0.8
 var sfx_volume: float = 0.8
-var crt_enabled: bool = true
-var music_fx_enabled: bool = true
-var fx_reactivity: float = 0.3   # дефолт по STYLE.md: «кривая pow 1.5, дефолт 0.3»
 
 var _selected: int = 0
 var _options: Array = []
@@ -40,13 +36,9 @@ func set_bindings(e1: InputEvent, e2: InputEvent) -> void:
 	binding2 = e2
 
 
-func set_settings(volume: float, sfx_vol: float, crt: bool, music_fx: bool,
-		reactivity: float = 0.3) -> void:
+func set_settings(volume: float, sfx_vol: float) -> void:
 	music_volume = volume
 	sfx_volume = sfx_vol
-	crt_enabled = crt
-	music_fx_enabled = music_fx
-	fx_reactivity = reactivity
 
 
 func _ready() -> void:
@@ -86,9 +78,6 @@ func _rebuild() -> void:
 		{"label": "ANSWER 2",            "value": "bind2",      "active": false, "suffix": " [" + _format_event(binding2) + "]"},
 		{"label": "MUSIC VOLUME",        "value": "volume",     "active": false, "suffix": "  [<] " + str(int(round(music_volume * 100.0))) + "% [>]"},
 		{"label": "SFX VOLUME",          "value": "sfx_volume", "active": false, "suffix": "  [<] " + str(int(round(sfx_volume * 100.0))) + "% [>]"},
-		{"label": "FX REACTIVITY",       "value": "reactivity", "active": false, "suffix": "  [<] " + str(int(round(fx_reactivity * 100.0))) + "% [>]"},
-		{"label": "CRT EFFECTS",         "value": "crt",        "active": crt_enabled, "suffix": ""},
-		{"label": "MUSIC REACTIVE FX",   "value": "music_fx",   "active": music_fx_enabled, "suffix": ""},
 		# Сброс прогресса — последний пункт перед выходом: про него нельзя
 		# «промахнуться» колесом и он требует подтверждения.
 		{"label": "RESET PROGRESS",      "value": "reset_progress", "active": false, "suffix": "  [ENTER]"},
@@ -228,7 +217,7 @@ func _click_at(pos: Vector2) -> void:
 			_selected = i
 			_update_selection()
 			SFX.key()
-			if opt["value"] in ["volume", "sfx_volume", "reactivity"]:
+			if opt["value"] in ["volume", "sfx_volume"]:
 				_volume_click(lbl, pos, r)
 			else:
 				_select_option()
@@ -259,7 +248,7 @@ func _wheel_adjust(pos: Vector2, dir: int) -> void:
 		if not lbl.get_global_rect().has_point(pos):
 			continue
 		var v: String = _options[i]["value"]
-		if v != "volume" and v != "sfx_volume" and v != "reactivity":
+		if v != "volume" and v != "sfx_volume":
 			return
 		_selected = i
 		_update_selection()
@@ -277,10 +266,6 @@ func _adjust_current(dir: int) -> void:
 		_rebuild()
 	elif v == "sfx_volume":
 		sfx_volume = clampf(sfx_volume + delta, 0.0, 1.0)
-		emit_settings()
-		_rebuild()
-	elif v == "reactivity":
-		fx_reactivity = clampf(fx_reactivity + delta, 0.0, 1.0)
 		emit_settings()
 		_rebuild()
 
@@ -340,30 +325,19 @@ func _select_option() -> void:
 		_listening_for = 1
 		_show_listening_hint()
 		return
-	if v == "crt":
-		crt_enabled = not crt_enabled
-		emit_settings()
-		_rebuild()
-		return
-	if v == "music_fx":
-		music_fx_enabled = not music_fx_enabled
-		emit_settings()
-		_rebuild()
-		return
 	if v == "reset_progress":
 		# Только через подтверждение: ENTER открывает плашку, в ней выбран отказ.
 		SFX.error()
 		_dialog.open(_RESET_TITLE, _RESET_BODY, _RESET_YES, _RESET_NO)
 		return
-	if v == "volume" or v == "sfx_volume" or v == "reactivity":
+	if v == "volume" or v == "sfx_volume":
 		# Нажатие ENTER на строках-слайдерах ничего не делает,
 		# регулировка — только через ←/→, колесо или клик по [<]/[>].
 		return
 
 
 func emit_settings() -> void:
-	settings_changed.emit(music_volume, sfx_volume, crt_enabled,
-		music_fx_enabled, fx_reactivity)
+	settings_changed.emit(music_volume, sfx_volume)
 
 
 func _show_listening_hint() -> void:

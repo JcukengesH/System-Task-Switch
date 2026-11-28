@@ -46,6 +46,11 @@ func on_run_finished(reason: String, level_index: int, progress_pct: int) -> voi
 		# Пост-победный экран «сразу после победы» (§6 п.5) — покажем после
 		# катсцены; на проигрышных ветках экран не полагается.
 		pending_unlock = Levels.unlocks_for(level_index)
+		if pending_unlock == Levels.SHOP_UNLOCK:
+			# Магазин — не заглушка: немедленного показа нет, после победы на
+			# L1 он просто встаёт пунктом меню и кнопкой на экране поражения
+			# (решение владельца 28.11).
+			pending_unlock = ""
 		if level_index < Levels.FIRST_PLAYABLE:
 			# Обучение: катсцен и заглушек нет, boot_done уже установлен —
 			# гейт пропускает, прямо в меню.
@@ -81,8 +86,10 @@ func _after_final_cutscene() -> void:
 func _show_lose_cutscene(reason: String, failed_level: int, progress_pct: int) -> void:
 	music.play("outro")
 	enter_cutscene.call()
+	# Гейт магазина на экране поражения (решение владельца 28.11): до победы
+	# на L1 пункт «OPEN SYSTEM UPDATE» не показывается.
 	router.show_lose_cutscene(reason, failed_level, progress_pct,
-			session.run_bytes, meta.balance())
+			session.run_bytes, meta.balance(), meta.shop_unlocked())
 
 
 func _show_shift_complete(completed_level: int, progress_pct: int) -> void:

@@ -1,8 +1,8 @@
 class_name SettingsIO
 extends RefCounted
-# Конфигурация терминала в user://: биндинги ответов, громкости, видеонастройки.
+# Конфигурация терминала в user://: биндинги ответов и громкости.
 # Чистое хранилище с загрузкой/сохранением: про узлы и игру ничего не знает.
-# Применение значений (MusicDeck/SFX/FxDirector) — забота main.gd; секция [meta]
+# Применение значений (MusicDeck/SFX) — забота main.gd; секция [meta]
 # принадлежит MetaStore — сюда передаётся ссылкой для чтения/записи cfg.
 
 const SETTINGS_PATH := "user://terminal_settings.cfg"
@@ -10,12 +10,11 @@ const SETTINGS_PATH := "user://terminal_settings.cfg"
 # Шрифтовые привязки (пользовательские клавиши/кнопки мыши для ответов).
 var binding_answer1: InputEvent = null
 var binding_answer2: InputEvent = null
-# Настройки пользователя (сохраняются в SETTINGS_PATH).
+# Настройки пользователя (сохраняются в SETTINGS_PATH). Секция [video]
+# выведена 28.11: CRT/музыкальные FX/реактивность удалены вместе с шейдерным
+# слоем до переработки (решение владельца) — старые ключи чистятся при сейве.
 var music_volume: float = 0.8      # 0.0..1.0
 var sfx_volume: float = 0.8
-var fx_reactivity: float = 0.3     # «дёрганость» графики от музыки, 0..1 (debug-слайдер)
-var crt_enabled: bool = true
-var music_fx_enabled: bool = true
 
 
 # ---------- Настройки управления ----------
@@ -28,9 +27,6 @@ func load_settings(meta: MetaStore) -> void:
 		binding_answer2 = _read_binding(cfg, "answer2", binding_answer2)
 		music_volume = clampf(cfg.get_value("audio", "volume", 0.8), 0.0, 1.0)
 		sfx_volume = clampf(cfg.get_value("audio", "sfx_volume", 0.8), 0.0, 1.0)
-		crt_enabled = cfg.get_value("video", "crt", true)
-		music_fx_enabled = cfg.get_value("video", "music_fx", true)
-		fx_reactivity = clampf(cfg.get_value("video", "reactivity", 0.3), 0.0, 1.0)
 		meta.load_from_cfg(cfg)
 
 
@@ -51,9 +47,12 @@ func save_settings(meta: MetaStore) -> void:
 		cfg.set_value("input", "answer2_value", binding_answer2.keycode)
 	cfg.set_value("audio", "volume", music_volume)
 	cfg.set_value("audio", "sfx_volume", sfx_volume)
-	cfg.set_value("video", "crt", crt_enabled)
-	cfg.set_value("video", "music_fx", music_fx_enabled)
-	cfg.set_value("video", "reactivity", fx_reactivity)
+	# Секция [video] (crt/music_fx/reactivity) выведена 28.11 вместе с
+	# шейдерным FX-слоем — старые ключи дописывать нечем, вычищаем целиком
+	# (тот же приём, что [meta] ниже; на несуществующей секции erase печатает
+	# ERROR, поэтому гейт has_section).
+	if cfg.has_section("video"):
+		cfg.erase_section("video")
 	# Формат сохранений v2 (этап 3): cfg.load выше подгружает файл со старыми
 	# ключами [meta] (stage_*/tolerance/rollback/skip/life_*), а миграции нет —
 	# секция вычищается целиком и перезаписывается ключами MetaStore v2.
