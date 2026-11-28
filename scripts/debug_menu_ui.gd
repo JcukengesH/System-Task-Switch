@@ -10,14 +10,15 @@ extends RefCounted
 
 # Строит панель, вешает её на host и возвращает (HudBuilder keeps ссылку
 # в debug_menu и крутит только видимость). on_pick получает индекс уровня
-# из Levels.LEVELS (1..4, Boot в забег не входит).
+# из Levels.LEVELS (0..4; 0 — обучение Boot, вне прогрессии забега).
 static func build(host: Node, on_pick: Callable) -> PanelContainer:
 	var debug_menu := PanelContainer.new()
 	debug_menu.name = "DebugMenu"
 	debug_menu.visible = false
 	debug_menu.set_anchors_preset(Control.PRESET_CENTER)
-	debug_menu.offset_left = -270
-	debug_menu.offset_right = 270
+	# Ширина под все колонки каталога (5 кнопок по 110 + зазоры + поля).
+	debug_menu.offset_left = -330
+	debug_menu.offset_right = 330
 	debug_menu.offset_top = -150
 	debug_menu.offset_bottom = 150
 
@@ -51,8 +52,9 @@ static func build(host: Node, on_pick: Callable) -> PanelContainer:
 	columns.add_theme_constant_override("separation", 10)
 	vbox.add_child(columns)
 
-	# Индекс 0 — Boot (обучение, вне забега): кнопки со 1 по последний уровень.
-	for i in range(1, Levels.LEVELS.size()):
+	# Кнопки всех индексов каталога: 0 — обучение Boot (вне забега, для
+	# ручной проверки тьюториала), 1..4 — уровни прогрессии.
+	for i in Levels.LEVELS.size():
 		var level: Dictionary = Levels.LEVELS[i]
 		var col := VBoxContainer.new()
 		col.add_theme_constant_override("separation", 4)
@@ -66,7 +68,7 @@ static func build(host: Node, on_pick: Callable) -> PanelContainer:
 		col.add_child(header)
 
 		var btn := Button.new()
-		btn.text = "УРОВЕНЬ %d" % i
+		btn.text = "ОБУЧЕНИЕ" if i == 0 else "УРОВЕНЬ %d" % i
 		btn.custom_minimum_size = Vector2(110, 28)
 		_style_button(btn)
 		btn.pressed.connect(on_pick.bind(i))

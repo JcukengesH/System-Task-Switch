@@ -60,9 +60,22 @@ func show_boot() -> void:
 	transition_to(boot)
 
 
-func show_main_menu() -> void:
+func show_main_menu(unlocks: PackedStringArray = PackedStringArray()) -> void:
 	var m: Variant = load("res://scripts/screens/main_menu.gd").new()
 	m.menu_action.connect(menu_action.emit)
+	# set_unlocks до add_child: _ready() построит список уже с пунктами
+	# разблокировки (пост-победные экраны, этап 4б).
+	m.set_unlocks(unlocks)
+	transition_to(m)
+
+
+# Пост-победный экран-заглушка (log.txt / system check / stress test).
+# on_back — продолжение после выхода: в меню или возврат в забег (решает
+# main.gd; buy_handler в show_system_update — тот же паттерн коллбэка).
+func show_unlock_stub(kind: String, snapshot: Dictionary, on_back: Callable) -> void:
+	var m: Variant = load("res://scripts/screens/unlock_stub.gd").new()
+	m.setup(kind, snapshot)
+	m.back_requested.connect(on_back)
 	transition_to(m)
 
 
@@ -96,10 +109,15 @@ func show_system_update(snapshot: Dictionary, buy_handler: Callable,
 	transition_to(m)
 
 
-func show_end_cutscene(bytes_earned: int) -> void:
+func show_end_cutscene(bytes_earned: int, on_finish: Callable = Callable()) -> void:
 	var m: Variant = load("res://scripts/screens/end_cutscene.gd").new()
 	m.bytes_earned = bytes_earned
-	m.cutscene_finished.connect(main_menu_requested.emit)
+	# Финал L4 обязан успеть показать экран стресс-теста перед меню (§1),
+	# поэтому у вызывающего есть свой on_finish; без него — прежнее меню.
+	if on_finish.is_valid():
+		m.cutscene_finished.connect(on_finish)
+	else:
+		m.cutscene_finished.connect(main_menu_requested.emit)
 	transition_to(m)
 
 

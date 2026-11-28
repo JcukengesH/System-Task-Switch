@@ -57,6 +57,12 @@ var _layout := StageLayout.new()
 # Ставит _on_run_finished, читает _on_lose_restart.
 var _resume_level: int = SessionRules.FIRST_PLAYABLE_LEVEL
 
+# Пост-победный экран-заглушка, ожидающий показа (этап 4б): ставится на
+# level_complete у уровней с полем "unlocks" (L2/L3/L4), потребляется после
+# катсцены победы (_on_lose_restart / _after_final_cutscene) и гасится при
+# входе в меню — там экран доступен пунктом навсегда (§6 п.5).
+var _pending_unlock: String = ""
+
 var _terminal_font: Font = null
 var _terminal_font_bold: Font = null
 
@@ -384,10 +390,30 @@ func _show_boot_screen() -> void:
 
 
 func _show_main_menu() -> void:
+	# Гейт этапа 4б: пока обучение (Boot L0) не пройдено, меню закрыто —
+	# POST-экран и «возврат в меню» с экрана поражения ведут в забег Boot.
+	# Сброс прогресса в CONFIG флаг снимает: обучение проходится заново.
+	if not _meta.is_boot_done():
+		# Отложенный показ здесь не переживёт туториал: pending гасится до
+		# return (ревью 4б, М1 — debug-ветка F3-победы до взятия Boot).
+		_pending_unlock = ""
+		_start_boot_level()
+		return
+	_pending_unlock = ""
 	current_state = State.MENU
 	_music.play("menu")
 	_set_game_visible(false)
-	_router.show_main_menu()
+	_router.show_main_menu(_meta.unlocked_screens())
+
+
+# Играбельное обучение перед меню (level_balance.md §1): 25 очков, без
+# таймера, проигрыш невозможен (каталожный флаг no_lose). После победы
+# SessionRules ставит boot_done, и _on_run_finished ведёт прямо в меню.
+func _start_boot_level() -> void:
+	current_state = State.GAME
+	_router.clear_screen()
+	_set_game_visible(true)
+	start_game(0)
 
 
 func _on_menu_action(action: String) -> void:
@@ -396,6 +422,11 @@ func _on_menu_action(action: String) -> void:
 		"configuration":  _show_config_menu()
 		"system update":  _show_system_update()
 		"help":           _show_help_screen()
+		# Пост-победные заглушки (этап 4б): пункты появляются только после
+		# соответствующей победы — фильтрация в MetaStore.unlocked_screens.
+		"log.txt":        _open_unlock_screen("log.txt", _show_main_menu)
+		"system check":   _open_unlock_screen("system check", _show_main_menu)
+		"stress test":    _open_unlock_screen("stress test", _show_main_menu)
 		"exit":           _quit_with_sound()
 
 
@@ -531,6 +562,15 @@ func _meta_buy(item: String) -> bool:
 func _on_run_finished(reason: String, level_index: int, progress_pct: int) -> void:
 	var last: int = Levels.LEVELS.size() - 1
 	if reason == "level_complete":
+		# Пост-победный экран «сразу после победы» (§6 п.5) — покажем после
+		# катсцены; на проигрышных ветках экран не полагается.
+		_pending_unlock = Levels.unlocks_for(level_index)
+		if level_index < Levels.FIRST_PLAYABLE:
+			# Обучение: катсцен и заглушек нет, boot_done уже установлен —
+			# гейт пропускает, прямо в меню.
+			_pending_unlock = ""
+			_show_main_menu()
+			return
 		if level_index >= last:
 			_show_end_cutscene()
 		else:
@@ -546,7 +586,15 @@ func _show_end_cutscene() -> void:
 	_music.play("outro")
 	current_state = State.CUTSCENE
 	_set_game_visible(false)
-	_router.show_end_cutscene(_session.run_bytes)
+	# После финала — экран стресс-теста, и только потом меню (§1).
+	_router.show_end_cutscene(_session.run_bytes, _after_final_cutscene)
+
+
+func _after_final_cutscene() -> void:
+	if _pending_unlock != "":
+		_open_unlock_screen(_pending_unlock, _show_main_menu)
+		return
+	_show_main_menu()
 
 
 func _show_lose_cutscene(reason: String, failed_level: int, progress_pct: int) -> void:
@@ -570,6 +618,23 @@ func _show_shift_complete(completed_level: int, progress_pct: int) -> void:
 
 
 func _on_lose_restart() -> void:
+	# «Продолжить» после LEVEL COMPLETE с разблокированным экраном: сначала
+	# заглушка, затем следующий уровень (§6 п.5). После поражения
+	# _pending_unlock пуст — рестарт идёт напрямую.
+	if _pending_unlock != "":
+		_open_unlock_screen(_pending_unlock, _start_resumed_level)
+		return
+	_start_resumed_level()
+
+
+func _open_unlock_screen(action: String, on_back: Callable) -> void:
+	# Потребили отложенный показ; состояние не трогаем: вызов всегда идёт
+	# из CUTSCENE/MENU, где игровой ввод и так глушен экраном.
+	_pending_unlock = ""
+	_router.show_unlock_stub(action, _meta.snapshot(), on_back)
+
+
+func _start_resumed_level() -> void:
 	current_state = State.GAME
 	_router.clear_screen()
 	_set_game_visible(true)

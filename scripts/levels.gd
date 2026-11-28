@@ -20,6 +20,8 @@ const FIRST_PLAYABLE := 1
 # Уровни прогрессии; индекс элемента = номер уровня (0 = Boot).
 # Поля: id — машинный идентификатор; title — баннерное имя;
 # target — очков до победы; time_limit — секунд, 0.0 = без таймера (только Boot);
+# no_lose — ошибки не фатальны и не вычитают время (только Boot, §1 doc);
+# unlocks — пост-победный экран-заглушка (§6 п.5, этап 4б);
 # mods — {ключ мода: порог включения в очках}.
 # Ключи модов — контракт для TaskGen, ровно эти имена.
 # Пороги L2–L4 — черновик (level_balance.md §6a п.1): L2 — 33%/66% от цели,
@@ -27,7 +29,8 @@ const FIRST_PLAYABLE := 1
 const LEVELS: Array[Dictionary] = [
 	{
 		"id": "boot", "title": "BOOT", "target": BOOT_TARGET, "time_limit": 0.0,
-		# Обучение: модификаторов нет.
+		# Обучение: модификаторов нет, проигрыш невозможен (§1, doc).
+		"no_lose": true,
 		"mods": {},
 	},
 	{
@@ -38,16 +41,21 @@ const LEVELS: Array[Dictionary] = [
 	{
 		"id": "l2", "title": "FILE SYSTEM", "target": 160, "time_limit": 390.0,
 		# Черновик 33%/66% от цели (в документе порогов нет).
+		# unlocks — пост-победный экран (§6 п.5: показ сразу после победы,
+		# затем пункт главного меню навсегда).
+		"unlocks": "LOG.TXT",
 		"mods": {"inverse": 53, "garbage": 106},
 	},
 	{
 		"id": "l3", "title": "EXECUTABLES", "target": 210, "time_limit": 620.0,
 		# Черновик равные трети 25%/50%/75% от цели.
+		"unlocks": "SYSTEM CHECK",
 		"mods": {"double": 53, "reroll": 105, "fade": 158},
 	},
 	{
 		"id": "l4", "title": "SYSTEM TASK", "target": 300, "time_limit": 900.0,
 		# Черновик равные трети 25%/50%/75% от цели.
+		"unlocks": "STRESS TEST",
 		"mods": {"shift": 75, "split": 150, "common": 225},
 	},
 ]
@@ -224,6 +232,18 @@ static func playable_titles() -> PackedStringArray:
 # Лимит уровня в секундах; 0.0 = без таймера (только Boot).
 static func time_limit(i: int) -> float:
 	return float(level(i).get("time_limit", 0.0))
+
+
+# Ошибки уровня не фатальны и не вычитают время (обучение Boot, §1).
+static func no_lose(i: int) -> bool:
+	return bool(level(i).get("no_lose", false))
+
+
+# Пост-победный экран уровня («LOG.TXT»/«SYSTEM CHECK»/«STRESS TEST»),
+# "" — экран не полагается. Значение = пункт меню; действие — то же в нижнем
+# регистре (main_menu._confirm to_lower, контракт _on_menu_action).
+static func unlocks_for(i: int) -> String:
+	return String(level(i).get("unlocks", ""))
 
 
 # Пороги модов уровня: {ключ мода: очки}. Пустой словарь при некорректном индексе.

@@ -13,8 +13,9 @@ extends RefCounted
 # end_game и обработчики сценных таймеров) остаётся фасадом в main.gd — сюда
 # заходят только через него.
 
-# Первый играбельный уровень: Boot (индекс 0) — обучение, в забег ещё не
-# входит (выбор уровней из сохранений — этап 3). Источник — Levels.FIRST_PLAYABLE.
+# Первый уровень основного забега: индекс 0 — Boot (играбельное обучение ДО
+# главного меню, этап 4б): в прогрессию меню не входит, байтов не даёт,
+# ошибки не фатальны. Источник — Levels.FIRST_PLAYABLE.
 const FIRST_PLAYABLE_LEVEL := Levels.FIRST_PLAYABLE
 
 # Окно реакции на мусор, с: засчитанное молчание (таймер сцены GarbageTimer).
@@ -80,7 +81,10 @@ func start_level(level: int = -1, debug := false) -> void:
 	debug_run = debug
 	run_bytes = 0
 	var pick: int = debug_start_level if level < 0 else level
-	level_index = clampi(pick, FIRST_PLAYABLE_LEVEL, Levels.LEVELS.size() - 1)
+	# Нижняя граница — 0: Boot играбелен как обучение (main запускает сам,
+	# F3 — по кнопке). Основное меню в забег берёт уровень из
+	# MetaStore.first_uncleared_level(), там Boot исключён.
+	level_index = clampi(pick, 0, Levels.LEVELS.size() - 1)
 	debug_start_level = level_index
 
 	countdown_timer.stop()
@@ -209,7 +213,10 @@ func handle_answer(button: int) -> void:
 func _credit_correct_answer() -> bool:
 	combo += 1
 	var gained: int = 0
-	if not debug_run and randf() < meta.byte_drop_chance():
+	# Boot байтов не даёт (level_balance.md §4, черновик «нет» — §6a п.3 на
+	# подтверждение владельца); с 1-го уровня — курс bytes+ при броске дропа.
+	if not debug_run and level_index >= FIRST_PLAYABLE_LEVEL \
+			and randf() < meta.byte_drop_chance():
 		gained = meta.byte_gain()
 	run_bytes += gained
 	update_combo_display()
@@ -223,6 +230,10 @@ func _credit_correct_answer() -> bool:
 # конца забега ("" — забег продолжается).
 func _apply_error() -> String:
 	run_errors += 1
+	# Обучение (no_lose, §1 doc): ошибка считается в статистику, но не
+	# фатальна и ничего не вычитает (таймера на Boot всё равно нет).
+	if Levels.no_lose(level_index):
+		return ""
 	if run_errors > meta.error_limit():
 		return "fail_error"
 	if time_limit > 0.0:
@@ -393,7 +404,12 @@ func end_game(reason: String) -> void:
 		# бинарный счётчик эпохи «первая ошибка фатальна» выведен.
 		meta.record_level_run(level_index, combo, run_errors, run_bytes)
 		if reason == "level_complete":
-			meta.mark_cleared(level_index)
+			# Boot (индекс 0) — не в levels_cleared, а в флаг boot_done:
+			# гейт главного меню (этап 4б, комментарий MetaStore).
+			if level_index < FIRST_PLAYABLE_LEVEL:
+				meta.complete_boot()
+			else:
+				meta.mark_cleared(level_index)
 	save_requested.emit()
 
 	run_finished.emit(reason, level_index, progress_pct)

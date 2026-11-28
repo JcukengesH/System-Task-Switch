@@ -172,6 +172,31 @@ func chain_len() -> int:
 
 # ---------- Прогрессия уровней ----------
 
+# Флаг пройденного обучения Boot (гейт главного меню, этап 4б): POST-экран
+# после него ведёт сразу в меню, без тьюториала L0 (level_balance.md §1).
+func is_boot_done() -> bool:
+	return bool(data["boot_done"])
+
+
+# Отметить обучение пройденным (SessionRules.end_game, победа на уровне 0).
+func complete_boot() -> void:
+	data["boot_done"] = true
+
+
+# Разблокированные пост-победные экраны (порядок каталога) — пункты меню.
+# Логика «навсегда» (§6 п.5): состояние выводится из levels_cleared, своих
+# флагов в сохранении нет — сброс прогресса убирает пункты автоматически.
+func unlocked_screens() -> PackedStringArray:
+	var out := PackedStringArray()
+	var cleared: Array = data["levels_cleared"]
+	for i in range(Levels.FIRST_PLAYABLE, cleared.size()):
+		if bool(cleared[i]):
+			var unlock: String = Levels.unlocks_for(i)
+			if unlock != "":
+				out.append(unlock)
+	return out
+
+
 # Первый непройденный играбельный уровень — старт нового забега из меню.
 # Все пройдены (или каталог корёжен) — возвращаем первый играбельный.
 # Boot (индекс 0) здесь сознательно пропущен: его флаг boot_done становится

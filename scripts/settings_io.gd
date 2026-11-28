@@ -57,7 +57,11 @@ func save_settings(meta: MetaStore) -> void:
 	# Формат сохранений v2 (этап 3): cfg.load выше подгружает файл со старыми
 	# ключами [meta] (stage_*/tolerance/rollback/skip/life_*), а миграции нет —
 	# секция вычищается целиком и перезаписывается ключами MetaStore v2.
-	cfg.erase_section("meta")
+	# has_section-гейт: на несуществующей секции ConfigFile печатает
+	# «ERROR: Cannot erase nonexistent section» (поймано зондом 4б на чистом
+	# user:// — первый же сейв после победы Boot).
+	if cfg.has_section("meta"):
+		cfg.erase_section("meta")
 	meta.save_to_cfg(cfg)
 	# Ошибка записи (диск занят/право отозвано) раньше молча теряла сейв до
 	# следующего end_game — при v2 это потеря покупок и прогресса уровней.

@@ -80,23 +80,28 @@ func _run() -> void:
 	if _handled:
 		return
 
-	# Прогрессия уровней — таблица каталога Levels (Boot не играбельный).
+	# Прогрессия уровней — таблица каталога Levels. С этапа 4б Boot играбелен:
+	# прерывание L0 своей строки в таблице забеге не имеет — отдельная ветка
+	# (ревью 4б, М2).
 	var names: PackedStringArray = level_names()
 	var total: int = names.size()
-	for i in range(total):
-		var level_num: int = i + 1
-		if level_num < failed_level:
-			add_line("  [LEVEL %d/%d]  %s >> OK" % [level_num, total, names[i]],
-				Color(0.4, 1.0, 0.4), 20)
-		elif level_num == failed_level:
-			add_line("  [LEVEL %d/%d]  %s >> >>> ERROR <<<" % [level_num, total, names[i]],
-				Color(1, 0.3, 0.3), 22)
-			break
-		else:
-			break
-		await get_tree().create_timer(0.35).timeout
-		if _handled:
-			return
+	if failed_level < Levels.FIRST_PLAYABLE:
+		add_line("  [TUTORIAL]  BOOT >> >>> ERROR <<<", Color(1, 0.3, 0.3), 22)
+	else:
+		for i in range(total):
+			var level_num: int = i + 1
+			if level_num < failed_level:
+				add_line("  [LEVEL %d/%d]  %s >> OK" % [level_num, total, names[i]],
+					Color(0.4, 1.0, 0.4), 20)
+			elif level_num == failed_level:
+				add_line("  [LEVEL %d/%d]  %s >> >>> ERROR <<<" % [level_num, total, names[i]],
+					Color(1, 0.3, 0.3), 22)
+				break
+			else:
+				break
+			await get_tree().create_timer(0.35).timeout
+			if _handled:
+				return
 
 	add_line("", Color.WHITE, 20)
 	add_line("  *** *** *** *** *** *** *** *** ***", Color(1, 0.1, 0.1), 22)
