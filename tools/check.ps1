@@ -12,7 +12,9 @@ MODES
                  [autoload] section of project.godot (autoloads are not
                  registered in --check-only mode), plus the resulting
                  "Failed to load script ... Compilation failed" line in the
-                 same file;
+                 same file, plus the chained "Failed to compile depended
+                 scripts" line for INDIRECT autoload consumers (verified
+                 2026-11-28, run_flow.gd);
              (b) audio environment chatter: AudioDriver|ALSA|PulseAudio|
                  "still in use at exit".
   headless : --editor --quit (authoritative: full import + compile of all
@@ -104,6 +106,10 @@ function Get-Verdict {
 	if ($Line -match $EnvNoisePattern) { return 'known-env' }
 	if ($Line -match $artifact) { return 'known-artifact' }
 	if ($ArtifactSeen -and $Line -match 'Failed to load script.*Compilation failed') { return 'known-consequence' }
+	# Chained variant (verified 2026-11-28, run_flow.gd): the autoload artifact
+	# comes from a DEPENDENT script, engine adds this umbrella line before the
+	# load failure. Only excused when the run already showed the artifact.
+	if ($ArtifactSeen -and $Line -match 'Failed to compile depended scripts') { return 'known-consequence' }
 	return 'unknown-error'
 }
 
@@ -322,6 +328,8 @@ function Run-SelfTest {
 		@{ Line = 'SCRIPT ERROR: Compile Error: Identifier not found: SFX'; Art = $false; Expect = 'known-artifact' },
 		@{ Line = 'SCRIPT ERROR: Compile Error: Identifier not found: MCPRuntimeProbe'; Art = $false; Expect = 'known-artifact' },
 		@{ Line = 'ERROR: Failed to load script "res://scripts/main.gd" with error "Compilation failed".'; Art = $true; Expect = 'known-consequence' },
+		@{ Line = 'SCRIPT ERROR: Compile Error: Failed to compile depended scripts.'; Art = $true; Expect = 'known-consequence' },
+		@{ Line = 'SCRIPT ERROR: Compile Error: Failed to compile depended scripts.'; Art = $false; Expect = 'unknown-error' },
 		@{ Line = 'ERROR: Failed to load script "res://scripts/main.gd" with error "Compilation failed".'; Art = $false; Expect = 'unknown-error' },
 		@{ Line = 'ERROR: Failed to load script "res://scripts/x.gd" with error "Parse error".'; Art = $true; Expect = 'unknown-error' },
 		@{ Line = 'SCRIPT ERROR: Compile Error: Identifier not found: SOME_OTHER_THING'; Art = $false; Expect = 'unknown-error' },

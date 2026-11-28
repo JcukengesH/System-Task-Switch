@@ -3,8 +3,8 @@ extends Control
 # модулей и тонкие фасады публичного контракта (Main.tscn и проб
 # tools/probe_state.md обращаются именно сюда).
 # Правила забега — SessionRules (витрина забега — SessionPresentation),
-# CRT/FX-слои — FxDirector, экраны — ScreenRouter, HUD-ноды — HudBuilder,
-# конфиг user:// — SettingsIO.
+# маршрутизация финалов/входов в забег — RunFlow, CRT/FX-слои — FxDirector,
+# экраны — ScreenRouter, HUD-ноды — HudBuilder, конфиг user:// — SettingsIO.
 # Мета-прогрессия — MetaStore, музыка — MusicDeck. Попапы-подсказки из игры
 # убраны (фидбек 2026-11-14): объявление — только белыми баннерами (HudBuilder).
 
@@ -51,17 +51,9 @@ var _router := ScreenRouter.new()
 var _session := SessionRules.new()
 var _presenter := SessionPresentation.new()
 var _layout := StageLayout.new()
-
-# Уровень, с которого продолжит забег рестарт с катсцены: после поражения —
-# текущий уровень, после LEVEL COMPLETE — следующий (level_balance.md §1).
-# Ставит _on_run_finished, читает _on_lose_restart.
-var _resume_level: int = SessionRules.FIRST_PLAYABLE_LEVEL
-
-# Пост-победный экран-заглушка, ожидающий показа (этап 4б): ставится на
-# level_complete у уровней с полем "unlocks" (L2/L3/L4), потребляется после
-# катсцены победы (_on_lose_restart / _after_final_cutscene) и гасится при
-# входе в меню — там экран доступен пунктом навсегда (§6 п.5).
-var _pending_unlock: String = ""
+# Финалы забега, катсцены, разблокировки и входы в забег (долг №1 ARCHITECTURE,
+# этап 6+): маршрутизация вынесена из оркестратора, состояния остаются тут.
+var _flow := RunFlow.new()
 
 var _terminal_font: Font = null
 var _terminal_font_bold: Font = null
@@ -116,7 +108,11 @@ var _debug_run: bool:
 
 func _ready() -> void:
 	_settings.load_settings(_meta)
-	_apply_terminal_theme()
+	# Оформление дерева — SceneDresser (долг №1): пару шрифтов сохраняет тут,
+	# она нужна роутеру экранов и фолбэку квадрантов.
+	var fonts: Array[Font] = SceneDresser.apply_terminal_theme(quadrants)
+	_terminal_font = fonts[0]
+	_terminal_font_bold = fonts[1]
 
 	_hud.attach(self)
 	_hud.terminal_font = _terminal_font
@@ -133,7 +129,7 @@ func _ready() -> void:
 	_hud.build_announce_overlay()
 	_hud.build_meta_hud()
 	_fxd.vu_label = _hud.vu_label
-	_set_game_input_transparent()
+	SceneDresser.set_game_input_transparent(self)
 	_margin = get_node_or_null("Margin")
 	_fxd.margin = _margin
 	_music.set_volume(_settings.music_volume)
@@ -142,7 +138,7 @@ func _ready() -> void:
 
 	# Применяем шрифт ко ВСЕМУ дереву (включая динамически созданные ноды).
 	if _terminal_font:
-		_apply_font_recursive(self, _terminal_font)
+		SceneDresser.apply_font_recursive(self, _terminal_font)
 
 	var margin: Node = _margin
 	if margin is MarginContainer:
@@ -156,10 +152,27 @@ func _ready() -> void:
 	_screen_layer.layer = 50
 	add_child(_screen_layer)
 	_router.build(_screen_layer, _terminal_font)
+	# Финалы и входы в забег — RunFlow (долг №1): зависимости и сервисы
+	# сцены. Лямбды-сервисы захватывают main (Node, не RefCounted) —
+	# обратного удержания модулей не создают.
+	_flow.router = _router
+	_flow.music = _music
+	_flow.session = _session
+	_flow.meta = _meta
+	_flow.enter_game = func() -> void:
+		current_state = State.GAME
+		_router.clear_screen()
+		_set_game_visible(true)
+	_flow.enter_cutscene = func() -> void:
+		current_state = State.CUTSCENE
+		_set_game_visible(false)
+	_flow.start_run = start_game
+	_flow.goto_menu = _show_main_menu
+	_flow.open_shop = _show_system_update
 	_router.main_menu_requested.connect(_show_main_menu)
 	_router.menu_action.connect(_on_menu_action)
-	_router.restart_requested.connect(_on_lose_restart)
-	_router.shop_requested.connect(_on_lose_shop)
+	_router.restart_requested.connect(_flow.on_restart)
+	_router.shop_requested.connect(_flow.on_shop)
 	_router.bindings_changed.connect(_on_bindings_changed)
 	_router.settings_changed.connect(_on_settings_changed)
 	_router.debug_free_requested.connect(_on_debug_free_toggled)
@@ -178,7 +191,7 @@ func _ready() -> void:
 	_session.countdown_timer = countdown_timer
 	_session.garbage_timer = garbage_timer
 	_session.save_requested.connect(_save_settings)
-	_session.run_finished.connect(_on_run_finished)
+	_session.run_finished.connect(_flow.on_run_finished)
 
 	update_timer_display()
 	update_combo_display()
@@ -396,37 +409,27 @@ func _show_main_menu() -> void:
 	if not _meta.is_boot_done():
 		# Отложенный показ здесь не переживёт туториал: pending гасится до
 		# return (ревью 4б, М1 — debug-ветка F3-победы до взятия Boot).
-		_pending_unlock = ""
-		_start_boot_level()
+		_flow.clear_pending()
+		_flow.start_boot()
 		return
-	_pending_unlock = ""
+	_flow.clear_pending()
 	current_state = State.MENU
 	_music.play("menu")
 	_set_game_visible(false)
 	_router.show_main_menu(_meta.unlocked_screens())
 
 
-# Играбельное обучение перед меню (level_balance.md §1): 25 очков, без
-# таймера, проигрыш невозможен (каталожный флаг no_lose). После победы
-# SessionRules ставит boot_done, и _on_run_finished ведёт прямо в меню.
-func _start_boot_level() -> void:
-	current_state = State.GAME
-	_router.clear_screen()
-	_set_game_visible(true)
-	start_game(0)
-
-
 func _on_menu_action(action: String) -> void:
 	match action:
-		"start":          _start_game_from_menu()
+		"start":          _flow.start_from_menu()
 		"configuration":  _show_config_menu()
 		"system update":  _show_system_update()
 		"help":           _show_help_screen()
 		# Пост-победные заглушки (этап 4б): пункты появляются только после
 		# соответствующей победы — фильтрация в MetaStore.unlocked_screens.
-		"log.txt":        _open_unlock_screen("log.txt", _show_main_menu)
-		"system check":   _open_unlock_screen("system check", _show_main_menu)
-		"stress test":    _open_unlock_screen("stress test", _show_main_menu)
+		"log.txt":        _flow.open_unlock("log.txt", _show_main_menu)
+		"system check":   _flow.open_unlock("system check", _show_main_menu)
+		"stress test":    _flow.open_unlock("stress test", _show_main_menu)
 		"exit":           _quit_with_sound()
 
 
@@ -466,17 +469,6 @@ func _exit_tree() -> void:
 	if get_node_or_null("/root/SFX") != null:
 		SFX.stop_all()
 	_music.stop_all()
-
-
-func _start_game_from_menu() -> void:
-	current_state = State.GAME
-	_router.clear_screen()
-	_set_game_visible(true)
-	# Новый забег из меню стартует с первого непройденного уровня (v2, этап 3):
-	# на чистом прогрессе = L1, после зачистки уровней — следующий непройденный;
-	# все пройдены — снова L1. Рестарт после поражения идёт не отсюда,
-	# а через _on_lose_restart / _resume_level (текущий уровень).
-	start_game(_meta.first_uncleared_level())
 
 
 func _show_config_menu() -> void:
@@ -555,151 +547,6 @@ func _meta_buy(item: String) -> bool:
 	return ok
 
 
-# ---------- Катсцены (показывает ScreenRouter, данные — из забега) ----------
-# Аргумент 2 run_finished — номер уровня (старая семантика «индекс этапа»
-# выведена): LEVEL COMPLETE на последнем играбельном уровне = финал забега,
-# на остальных — экран continue со стартом следующего уровня.
-func _on_run_finished(reason: String, level_index: int, progress_pct: int) -> void:
-	var last: int = Levels.LEVELS.size() - 1
-	if reason == "level_complete":
-		# Пост-победный экран «сразу после победы» (§6 п.5) — покажем после
-		# катсцены; на проигрышных ветках экран не полагается.
-		_pending_unlock = Levels.unlocks_for(level_index)
-		if level_index < Levels.FIRST_PLAYABLE:
-			# Обучение: катсцен и заглушек нет, boot_done уже установлен —
-			# гейт пропускает, прямо в меню.
-			_pending_unlock = ""
-			_show_main_menu()
-			return
-		if level_index >= last:
-			_show_end_cutscene()
-		else:
-			_resume_level = level_index + 1
-			_show_shift_complete(level_index, progress_pct)
-	else:
-		# fail_error / timeout / aborted: рестарт перезапускает ТЕКУЩИЙ уровень.
-		_resume_level = level_index
-		_show_lose_cutscene(reason, level_index, progress_pct)
-
-
-func _show_end_cutscene() -> void:
-	_music.play("outro")
-	current_state = State.CUTSCENE
-	_set_game_visible(false)
-	# После финала — экран стресс-теста, и только потом меню (§1).
-	_router.show_end_cutscene(_session.run_bytes, _after_final_cutscene)
-
-
-func _after_final_cutscene() -> void:
-	if _pending_unlock != "":
-		_open_unlock_screen(_pending_unlock, _show_main_menu)
-		return
-	_show_main_menu()
-
-
-func _show_lose_cutscene(reason: String, failed_level: int, progress_pct: int) -> void:
-	_music.play("outro")
-	current_state = State.CUTSCENE
-	_set_game_visible(false)
-	_router.show_lose_cutscene(reason, failed_level, progress_pct, _session.run_bytes, _meta.balance())
-
-
-func _on_lose_shop() -> void:
-	# Магазин прямо с экрана поражения: байты забега уже зачислены в
-	# end_game(), так что баланс на витрине актуален. «Назад» -> main menu.
-	_show_system_update()
-
-
-func _show_shift_complete(completed_level: int, progress_pct: int) -> void:
-	_music.play("outro")
-	current_state = State.CUTSCENE
-	_set_game_visible(false)
-	_router.show_shift_complete(completed_level, progress_pct, _session.run_bytes)
-
-
-func _on_lose_restart() -> void:
-	# «Продолжить» после LEVEL COMPLETE с разблокированным экраном: сначала
-	# заглушка, затем следующий уровень (§6 п.5). После поражения
-	# _pending_unlock пуст — рестарт идёт напрямую.
-	if _pending_unlock != "":
-		_open_unlock_screen(_pending_unlock, _start_resumed_level)
-		return
-	_start_resumed_level()
-
-
-func _open_unlock_screen(action: String, on_back: Callable) -> void:
-	# Потребили отложенный показ; состояние не трогаем: вызов всегда идёт
-	# из CUTSCENE/MENU, где игровой ввод и так глушен экраном.
-	_pending_unlock = ""
-	_router.show_unlock_stub(action, _meta.snapshot(), on_back)
-
-
-func _start_resumed_level() -> void:
-	current_state = State.GAME
-	_router.clear_screen()
-	_set_game_visible(true)
-	# «Restart» после поражения = текущий уровень, «continue» после LEVEL
-	# COMPLETE = следующий: оба идут через restart_requested катсцены,
-	# различие задаёт _resume_level (см. _on_run_finished).
-	start_game(_resume_level)
-
-
 # ---------- Сохранение конфигурации ----------
 func _save_settings() -> void:
 	_settings.save_settings(_meta)
-
-
-# ---------- Оформление ----------
-func _apply_terminal_theme() -> void:
-	var font: Font = null
-	var font_bold: Font = null
-	var font_path := "res://fonts/HomeVideo-Regular.otf"
-	var font_bold_path := "res://fonts/HomeVideo-Bold.otf"
-
-	if ResourceLoader.exists(font_path):
-		font = load(font_path)
-	if ResourceLoader.exists(font_bold_path):
-		font_bold = load(font_bold_path)
-
-	if font == null:
-		push_warning("HomeVideo-Regular не найден, использую системный моноширинный.")
-		var mono := SystemFont.new()
-		mono.font_names = PackedStringArray(["Courier New", "Consolas", "DejaVu Sans Mono", "Liberation Mono", "monospace"])
-		font = mono
-	if font_bold == null:
-		font_bold = font
-
-	_terminal_font = font
-	_terminal_font_bold = font_bold
-
-	for q in quadrants:
-		q.set_fonts(font, font_bold)
-
-
-# Рекурсивно ставим IGNORE на игровое поддерево, чтобы клики доходили до _unhandled_input.
-func _set_game_input_transparent() -> void:
-	# Корневой Control тоже должен пропускать мышь, иначе он перехватит
-	# все клики раньше, чем они дойдут до _unhandled_input.
-	mouse_filter = Control.MOUSE_FILTER_IGNORE
-
-	var bg := get_node_or_null("Background")
-	if bg:
-		bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-
-	var margin := get_node_or_null("Margin")
-	if margin:
-		_make_subtree_ignore_mouse(margin)
-
-
-func _make_subtree_ignore_mouse(node: Node) -> void:
-	if node is Control:
-		node.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	for c in node.get_children():
-		_make_subtree_ignore_mouse(c)
-
-
-func _apply_font_recursive(node: Node, font: Font) -> void:
-	if node is Control:
-		node.add_theme_font_override("font", font)
-	for child in node.get_children():
-		_apply_font_recursive(child, font)

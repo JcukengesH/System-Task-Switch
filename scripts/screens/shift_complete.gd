@@ -1,7 +1,7 @@
 extends TerminalScreen
 # Уровень забега пройден: позитивная развязка — зарплата байтами и переход
 # к следующему уровню каталога Levels. Финальный уровень сюда не попадает:
-# он ведёт end_cutscene (маршрутизация — main._on_run_finished).
+# он ведёт end_cutscene (маршрутизация — RunFlow.on_run_finished, run_flow.gd).
 
 signal restart_requested
 signal menu_requested

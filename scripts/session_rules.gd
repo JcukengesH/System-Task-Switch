@@ -33,7 +33,7 @@ const START_INPUT_GRACE := 0.35
 # намерения ответить по тому же символу легитимен (ревью 4а, серьёзная №1).
 const ERROR_RETRY_GRACE := 0.15
 
-# Забег завершён: main.gd показывает катсцену (level_complete/fail_error/
+# Забег завершён: RunFlow показывает катсцену (level_complete/fail_error/
 # timeout/aborted). Второй аргумент — номер уровня (старый индекс этапа из
 # комбо выведен; трёхаргументная форма сохранена ради контракта проб).
 signal run_finished(reason: String, level_index: int, progress_pct: int)
