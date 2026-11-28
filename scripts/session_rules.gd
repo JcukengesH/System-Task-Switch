@@ -4,7 +4,8 @@ extends RefCounted
 # активные моды, экономика байтов. Забег — последовательность уровней 1–4 из
 # каталога Levels (level_balance.md §1): провал перезапускает ТЕКУЩИЙ уровень,
 # победа на L4 открывает финал. Таймер уровня только убывает, бонусов за
-# ответы нет; ошибка без backup фатальна (backup вернётся на этапе 4а).
+# ответы нет; ошибка считается по backup-линейке (уровень 4а): без backup+
+# первая фатальна, пережитая вычитает время уровня (level_balance.md §2).
 # Нод не строит и экранами не рулит: зависимости получает ссылками, сохранение
 # конфига и показ катсцены запрашивает сигналами. Вся витрина (квадранты,
 # индикаторы HUD, баннеры, фидбек ответа) — у SessionPresentation: здесь только
@@ -22,9 +23,14 @@ const GARBAGE_TIMEOUT := 0.75
 const QUADRANT_ORDER := [0, 1, 3, 2]
 
 const ANSWER_FEEDBACK_DELAY := 0.10
-# Окно молчания после старта уровня: клик-рестарт (или его второй такт
+# Окно молчания после СТАРТА уровня: клик-рестарт (или его второй такт
 # двойного клика) не должен превращаться в ответ на первом символе.
 const START_INPUT_GRACE := 0.35
+# То же окно после ПЕРЕЖИТОЙ ошибки: второй такт двойного клика мышью не
+# должен съесть вторую ошибку и второй вычет (клавиши защищены event.echo,
+# тач — гейтом _touch_down; мышь — нет, main.gd). Короче стартового: повтор
+# намерения ответить по тому же символу легитимен (ревью 4а, серьёзная №1).
+const ERROR_RETRY_GRACE := 0.15
 
 # Забег завершён: main.gd показывает катсцену (level_complete/fail_error/
 # timeout/aborted). Второй аргумент — номер уровня (старый индекс этапа из
@@ -47,6 +53,12 @@ var level_index: int = FIRST_PLAYABLE_LEVEL
 # combo — очки ТЕКУЩЕГО уровня. Имя сохранено контрактом live-проб
 # (tools/probe_state.md); старая семантика «комбо-этапы» удалена.
 var combo := 0
+# Ошибки ТЕКУЩЕЙ попытки уровня (сброс в start_level): backup+ задаёт,
+# сколько из них переживаются; в end_game уходят в статистику забега.
+var run_errors := 0
+# Оставшиеся символы цепочки автоответов (chain+; roll — после верного
+# ответа, level_balance.md §5 chain%/chain+).
+var _chain_left := 0
 var time_limit: float = 0.0
 var timer_value: float = 0.0
 var current_item: Dictionary = {}
@@ -90,6 +102,8 @@ func start_level(level: int = -1, debug := false) -> void:
 
 	active = true
 	combo = 0
+	run_errors = 0
+	_chain_left = 0
 	time_limit = Levels.time_limit(level_index)
 	timer_value = time_limit
 	order_index = 0
@@ -108,7 +122,7 @@ func start_level(level: int = -1, debug := false) -> void:
 	update_combo_display()
 	_update_bytes_display()
 
-	var first_item: Dictionary = TaskGen.generate_level_item(level_index, combo)
+	var first_item: Dictionary = _spawn_item()
 	current_item = first_item
 	_apply_item(first_item, QUADRANT_ORDER[0])
 	order_index = 1
@@ -129,12 +143,18 @@ func handle_answer(button: int) -> void:
 		return
 
 	if waiting_for_garbage:
-		# Нажатие на мусор — ошибка. Backup-линейка ещё не подключена
-		# (этап 4а), поэтому, как и у простого неверного ответа, фатально.
+		# Нажатие на мусор — ошибка на общих основаниях (backup-линейка).
+		# Пережита — ожидание того же мусора продолжается: символ не «сыгран».
 		garbage_timer.stop()
 		waiting_for_garbage = false
 		SFX.error()
-		end_game("fail_error")
+		var fatal: String = _apply_error()
+		if fatal != "":
+			end_game(fatal)
+			return
+		waiting_for_garbage = true
+		garbage_timer.start(GARBAGE_TIMEOUT)
+		_lock_after_error()
 		return
 
 	if current_quadrant == -1 or current_item.is_empty():
@@ -149,17 +169,7 @@ func handle_answer(button: int) -> void:
 
 	if button == int(correct):
 		SFX.key()
-		combo += 1
-		# TODO(этап 4а): курс байтов — MetaStore.byte_gain()/byte_drop_chance()
-		# (bytes+/bytes%). Пока база каталога; старая этапная статистика
-		# ответов выведена (новый учёт — record_level_run в end_game).
-		# F3-забег — вне прогрессии: байты не начисляются, чтобы обход
-		# нельзя было перепутать с честным забегом.
-		var gained: int = 0 if debug_run else Levels.BYTE_GAIN_BASE
-		run_bytes += gained
-		update_combo_display()
-		_flash_byte_gain(gained)
-		if combo >= Levels.target(level_index):
+		if not _credit_correct_answer():
 			end_game("level_complete")
 			return
 		# Время за верный ответ НЕ добавляется: таймер уровня только убывает
@@ -175,16 +185,83 @@ func handle_answer(button: int) -> void:
 		if not is_instance_valid(host) or seq != _run_seq or not active:
 			return
 		_answer_locked = false
+		_roll_chain()
 		show_next_item()
 	else:
 		SFX.error()
-		# Первая ошибка фатальна: backup+/таймерные вычеты — этап 4а,
-		# защита Boot — этап 4б.
-		end_game("fail_error")
+		# Последствия ошибки (фатальность/вычет) — в _apply_error. Пережита —
+		# символ остаётся на месте: очки не начислены, ответить можно заново
+		# (с дебаунсом ERROR_RETRY_GRACE). Черновик поведения, level_balance.md
+		# §2 — подтвердить прогонами.
+		var fatal: String = _apply_error()
+		if fatal != "":
+			end_game(fatal)
+		else:
+			_lock_after_error()
+
+
+# ---------- Эффекты покупок в забеге (уровень 4а) ----------
+# Верный ответ: очко уровня + байты (bytes+ — курс, bytes% — шанс дропа,
+# level_balance.md §5). F3-забег — вне прогрессии: байты не начисляются,
+# чтобы обход нельзя было перепутать с честным забегом. Возвращает true,
+# если цель уровня ещё НЕ достигнута (бег продолжаться должен).
+func _credit_correct_answer() -> bool:
+	combo += 1
+	var gained: int = 0
+	if not debug_run and randf() < meta.byte_drop_chance():
+		gained = meta.byte_gain()
+	run_bytes += gained
+	update_combo_display()
+	_flash_byte_gain(gained)
+	return combo < Levels.target(level_index)
+
+
+# Ошибка забега: подсчёт и последствия (level_balance.md §2). Без backup+
+# (потолок 0) фатальна с первой; переживаемые — вычет остатка таймера по
+# backup%, обнуление таймера вычетом = провал по времени. Возвращает причину
+# конца забега ("" — забег продолжается).
+func _apply_error() -> String:
+	run_errors += 1
+	if run_errors > meta.error_limit():
+		return "fail_error"
+	if time_limit > 0.0:
+		timer_value -= meta.error_deduct()
+		if timer_value <= 0.0:
+			timer_value = 0.0
+			update_timer_display()
+			return "timeout"
+		update_timer_display()
+	presenter.flash_error_left(maxi(meta.error_limit() - run_errors, 0))
+	return ""
+
+
+# chain%: шанс после верного ответа зажечь цепочку автоответов длиной
+# chain+ символов (§5). Бросок — только на верном ответе; без покупок — нет.
+func _roll_chain() -> void:
+	var length: int = meta.chain_len()
+	if length > 0 and randf() < meta.chain_chance():
+		_chain_left = length
+
+
+# Защита от двойного клика после пережитой ошибки (ERROR_RETRY_GRACE):
+# лок снимает лямбда с гардом поколения — как стартовый grace, прошлая
+# корутина не имеет права разблокировать ответы нового забега.
+func _lock_after_error() -> void:
+	_answer_locked = true
+	var seq := _run_seq
+	host.get_tree().create_timer(ERROR_RETRY_GRACE).timeout.connect(
+		func() -> void:
+			if seq == _run_seq:
+				_answer_locked = false)
 
 
 # ---------- Таймеры ----------
+# Гейт active: вне забега обработчик не обязан доверять порядку строк в
+# main.end_game (countdown/garbage там остановлены, но внешние провы идут
+# напрямую в эти функции).
 func tick_countdown() -> void:
+	if not active:
+		return
 	timer_value -= 1.0
 	if timer_value <= 0.0:
 		timer_value = 0.0
@@ -195,6 +272,8 @@ func tick_countdown() -> void:
 
 
 func tick_garbage() -> void:
+	if not active:
+		return
 	waiting_for_garbage = false
 	show_next_item()
 
@@ -226,9 +305,39 @@ func _apply_item(item: Dictionary, quad_index: int) -> void:
 func show_next_item() -> void:
 	if waiting_for_garbage:
 		return
-	var item: Dictionary = TaskGen.generate_level_item(level_index, combo)
-	_apply_item(item, _take_quadrant())
+	if _chain_left > 0:
+		_chain_left -= 1
+		_show_chain_item()
+	else:
+		_apply_item(_spawn_item(), _take_quadrant())
+	# Баннер порога — после показа символа (порядок наследуется): цепочный
+	# вызов ниже по корутине не блокирует этот код (await внутри — позже).
 	presenter.flash_new_modifiers(level_index, combo)
+
+
+# Символ забега: err% (магазин) — шанс «чистого» символа без активных модов
+# уровня (§5). Бросок здесь: TaskGen статический и покупок не знает.
+func _spawn_item() -> Dictionary:
+	return TaskGen.generate_level_item(level_index, combo, randf() < meta.clean_chance())
+
+
+# Цепочный символ (§1a п.4, решение владельца): зелёный, ввода не требует —
+# ответы залочены, через Levels.CHAIN_ANSWER_DELAY после появления игра сама
+# засчитывает верный ответ и переходит к следующему символу. Гард поколения
+# обычный: ESC/новый забег в паузе цепочки обязан остановить корутину.
+func _show_chain_item() -> void:
+	var item: Dictionary = TaskGen.generate_chain_item(level_index)
+	_answer_locked = true
+	_apply_item(item, _take_quadrant())
+	var seq := _run_seq
+	await host.get_tree().create_timer(Levels.CHAIN_ANSWER_DELAY).timeout
+	if not is_instance_valid(host) or seq != _run_seq or not active:
+		return
+	_answer_locked = false
+	if _credit_correct_answer():
+		show_next_item()
+	else:
+		end_game("level_complete")
 
 
 # Угол показа следующего задания (побочно двигает круговой индекс).
@@ -278,9 +387,9 @@ func end_game(reason: String) -> void:
 	# Прогрессия v2 (этап 3): только фактические забеги — F3 (debug_run) вне
 	# статистики и не отмечает уровни пройденными.
 	if not debug_run:
-		# TODO(этап 4а): с backup+/backup% заменить бинарный счётчик на
-		# фактическое число ошибок забега (поле ошибок в SessionRules).
-		var run_errors: int = 1 if reason == "fail_error" else 0
+		# Ошибки — фактическое число попыток этого уровня (поле run_errors):
+		# с backup+ забег переживает ошибки и всё равно может победить,
+		# бинарный счётчик эпохи «первая ошибка фатальна» выведен.
 		meta.record_level_run(level_index, combo, run_errors, run_bytes)
 		if reason == "level_complete":
 			meta.mark_cleared(level_index)

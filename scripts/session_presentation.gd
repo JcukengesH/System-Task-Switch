@@ -11,6 +11,10 @@ extends RefCounted
 # витрина HUD нод — HudBuilder, квадранты приходят из сцены. Геометрия поля
 # неизменна (сетка 2×2), её раскладкой рулит StageLayout напрямую из main.gd.
 
+# Зелёный символ цепочки — тот же терминальный зелёный экранов
+# (help_screen.GREEN, STYLE.md «90-е/00-е терминал»).
+const CHAIN_GREEN := Color(0.4, 1.0, 0.4)
+
 var hud: HudBuilder            # полосы/метки/оверлеи — вывод значений
 var quadrants: Array = []      # ItemDisplay-узлы из Main.tscn
 var fx_director: FxDirector    # тряска поля на верном ответе
@@ -43,7 +47,11 @@ func show_item(item: Dictionary, quad_index: int, prev_quadrant: int) -> bool:
 			SFX.corrupted()
 			is_garbage = true
 		"letter":
-			if item["isRed"]:
+			if bool(item.get("is_chain", false)):
+				# Символ цепочки автоответов: зелёный (§1a п.4). Красного и
+				# переворота нет — генератор выдал его «чистым».
+				quad.show_text(item["display"], CHAIN_GREEN, false)
+			elif item["isRed"]:
 				quad.show_text(item["display"], Color.BLACK, true)
 			else:
 				quad.show_text(item["display"], Color.WHITE, false)
@@ -117,9 +125,9 @@ func flash_byte_gain(amount: int, balance: int, run: int, debug_run: bool) -> vo
 	hud.flash_byte_gain(amount, bytes_line(balance, run, debug_run))
 
 
-# TODO(этап 4а): большая цифра остатка ошибок — вызывающий (SessionRules)
-# вернётся вместе с backup-линейкой; сейчас метод без потребителей намеренно
-# сохранён как часть витрины.
+# Большая цифра остатка ошибок: вызывается SessionRules._apply_error на
+# каждой пережитой ошибке (backup+); при потолке 0 (не куплено) не вызывается —
+# первая ошибка фатальна.
 func flash_error_left(remaining: int) -> void:
 	hud.flash_error_number(remaining)
 

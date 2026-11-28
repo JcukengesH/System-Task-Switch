@@ -1,7 +1,8 @@
 class_name MusicDeck
 extends RefCounted
 # Музыкальный плейлист терминала: intro->loop на трек. Не знает про игру —
-# main.gd вызывает play(key) / play_for_mode(mode) / set_volume(v).
+# main.gd вызывает play(key) / set_volume(v). Ключи stage1..4 — имена
+# файлов-треков, не этапов: привязка к уровням решается в фазе звука.
 
 const MUSIC_TRACKS := {
 	"menu":   {"intro": "res://audio/menu_intro_v2.ogg", "loop": "res://audio/menu_loop_v2.ogg"},
@@ -11,9 +12,6 @@ const MUSIC_TRACKS := {
 	"stage4": {"intro": "res://audio/stage4_intro.ogg",  "loop": "res://audio/stage4_loop.ogg"},
 	"outro":  {"intro": "res://audio/outro.ogg",         "loop": ""},
 }
-
-# Ключ трека-интро для текущего этапа забега.
-const STAGE_KEYS := {"letters": "stage1", "shapes": "stage2", "stroop": "stage3", "master": "stage4"}
 
 var _intro_player: AudioStreamPlayer
 var _loop_player: AudioStreamPlayer
@@ -63,12 +61,9 @@ func play(key: String) -> void:
 			_loop_player.play()
 
 
-# Переключение трека при смене этапа (letters..master -> stage1..4).
-func play_for_mode(mode: String) -> void:
-	var key: String = STAGE_KEYS.get(mode, "")
-	if key != "":
-		play(key)
-
+# Переключение трека по режиму забега (play_for_mode/STAGE_KEYS) удалено на
+# этапе 4а: старая этапная модель выведена, привязка музыки к уровням —
+# фаза звука (level_balance.md §6a п.4).
 
 # Ползунка громкости музыки 0..1 -> dB (общая кривая для intro/loop).
 # Отдача 11: музыка чуть тише базовой громкости микса, чтобы SFX читались.

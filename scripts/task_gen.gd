@@ -63,8 +63,11 @@ static func random_item(arr: Array) -> Variant:
 #   Levels.RED_CHANCE, ответ инвертируется в precomputed-полях;
 # - flip: в active_mods для витрины — сама подмена трансформы случайна
 #   у presentation (Levels.LETTERS_FX_CHANCE), на ответ не влияет.
-static func generate_level_item(level_index: int, score: int) -> Dictionary:
-	var mods: Dictionary = mods_active(level_index, score)
+static func generate_level_item(level_index: int, score: int,
+		force_clean: bool = false) -> Dictionary:
+	# force_clean (покупка err%, бросок — у SessionRules): моды считаются
+	# выключенными — ни мусора, ни красного, ни переворота (active_mods пуст).
+	var mods: Dictionary = {} if force_clean else mods_active(level_index, score)
 	if bool(mods.get("garbage", false)) and randf() < Levels.GARBAGE_CHANCE:
 		var parts := PackedStringArray()
 		var length := GARBAGE_LEN_MIN + randi() % GARBAGE_LEN_SPREAD
@@ -90,3 +93,13 @@ static func generate_level_item(level_index: int, score: int) -> Dictionary:
 		"display": letter + digit, "active_mods": mods, "level": level_index,
 		"answer_top": answer_top, "answer_bottom": answer_bottom,
 	}
+
+
+# Цепочный символ (§1a п.4): обычный буква+цифра без каких либо модов —
+# в автоответе не должно быть ни мусора (нечего «пережидать»), ни красного
+# (ответ всегда прямой). Флаг is_chain читает витрина: зелёная подсветка.
+static func generate_chain_item(level_index: int) -> Dictionary:
+	# Аргументы: score = 0 (моды не смотрим), force_clean = true (чистый).
+	var item: Dictionary = generate_level_item(level_index, 0, true)
+	item["is_chain"] = true
+	return item
