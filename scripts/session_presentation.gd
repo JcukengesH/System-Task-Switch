@@ -14,6 +14,9 @@ extends RefCounted
 # Зелёный символ цепочки — тот же терминальный зелёный экранов
 # (help_screen.GREEN, STYLE.md «90-е/00-е терминал»).
 const CHAIN_GREEN := Color(0.4, 1.0, 0.4)
+# Красный СМЕЩЕНИЕ+ — тот же терминальный красный ошибок/HUD (hud_builder,
+# end_cutscene), константа витрины, не баланс-число.
+const SHIFT_RED := Color(0.9, 0.1, 0.1)
 
 var hud: HudBuilder            # полосы/метки/оверлеи — вывод значений
 var quadrants: Array = []      # ItemDisplay-узлы из Main.tscn
@@ -24,6 +27,10 @@ var _mods_flashed: Dictionary = {}
 # Активные твины ЗАТУХАНИЯ+ (индекс квадранта -> Tween, этап 5): один
 # квадрант — один твин; снятие при показе нового символа и очистке поля.
 var _fade_tweens: Dictionary = {}
+# Оверлеи СМЕЩЕНИЯ+ (индекс квадранта -> Label, этап 6): красный знак поверх
+# штатного label квадранта; живёт в content_root, переживает показ/снятие
+# скрытием (чужой item_display не правим).
+var _shift_overlays: Dictionary = {}
 
 
 # ---------- Квадранты ----------
@@ -45,6 +52,9 @@ func show_item(item: Dictionary, quad_index: int, prev_quadrant: int) -> bool:
 	# Снятие старого затухания до показа: символ без ЗАТУХАНИЕ+ обязан
 	# родиться непрозрачным, даже если прошлый знак в этом квадранте «догорел».
 	_stop_fade(quad_index)
+	# Красный знак прошлого СМЕЩЕНИЕ+ не имеет права остаться под новым
+	# символом — снятие до отрисовки (применение — в ветке "letter").
+	_hide_shift(quad_index)
 	quad.clear_item()
 	quad.set_transform_effect("none")
 	quad.set_active(true)
@@ -67,6 +77,12 @@ func show_item(item: Dictionary, quad_index: int, prev_quadrant: int) -> bool:
 			# (_ghost_label вне content_root) светит как обычно.
 			if bool(mods.get("fade", false)):
 				_start_fade(quad, quad_index)
+			# СМЕЩЕНИЕ+ (§1a, этап 6): ровно один знак символа красный —
+			# ответ по выделенному, без инверсии (решение уже в данных,
+			# здесь только подсветка индекса item["shift_mark"]).
+			var mark := int(item.get("shift_mark", -1))
+			if mark >= 0:
+				_apply_shift(quad, quad_index, String(item["display"]), mark)
 
 	# Короткий «терминальный бип»: символ не просто появился — он отпечатался.
 	SFX.beep()
@@ -96,6 +112,75 @@ func push_item_text(item: Dictionary, quad_index: int) -> void:
 	if not quad:
 		return
 	_render_letter(quad, item)
+
+
+# РАЗДЕЛЕНИЕ+ (§1a, этап 6): буква символа в квадранте q_letter (верхний),
+# цифра — в q_digit (нижний). Обе половины — один символ и одна кнопка
+# ответа (данные согласованы генератором); мусора и цепочки здесь не бывает,
+# возврат garbage-флага не нужен. Бип — один на показ (пара, не два знака).
+func show_split_item(item: Dictionary, q_letter: int, q_digit: int,
+		prev_quadrant: int) -> void:
+	if prev_quadrant >= 0 and prev_quadrant < quadrants.size() \
+			and prev_quadrant != q_letter and prev_quadrant != q_digit:
+		_clear_quadrant(prev_quadrant)
+	var pair := PackedInt32Array([q_letter, q_digit])
+	for qi in pair:
+		var quad: Variant = quadrants[qi]
+		_stop_fade(qi)
+		_hide_shift(qi)
+		quad.clear_item()
+		quad.set_transform_effect("none")
+		quad.set_active(true)
+	var top: Variant = quadrants[q_letter]
+	top.show_text(String(item["letter"]), Color.WHITE, false)
+	var bottom: Variant = quadrants[q_digit]
+	bottom.show_text(String(item["digit"]), Color.WHITE, false)
+	SFX.beep()
+
+
+# ---------- СМЕЩЕНИЕ+ (этап 6) ----------
+# Красный знак — одиночный оверлей поверх штатного label квадранта:
+# моноширинный терминальный шрифт (то же допущение, что черточка 6/9 в
+# item_display), строка «пробелы + один знак» равной длины при том же
+# центрировании ставит знак ровно в свою ячейку; font/size берутся у
+# label сразу после show_text (он же их подобран). Оверлей — ребёнок
+# content_root, поэтому трансформы и затухание наследует; чужой файл не
+# тронут. При вспышке верного ответа (70 мс) красный лежит поверх
+# инверсии — принято черновиком (§6a п.9).
+func _apply_shift(quad: Variant, quad_index: int, text: String, mark: int) -> void:
+	var root: Variant = quad.content_root
+	if root == null or mark < 0 or mark >= text.length():
+		return
+	var ov: Label = _shift_overlays.get(quad_index) as Label
+	# content_root создаётся один раз в _ready item_display — смена родителя
+	# невозможна, ветка пересоздания чисто защитная (живучесть оверлея не
+	# зависит от showing/clearing).
+	if ov == null or not is_instance_valid(ov) or ov.get_parent() != root:
+		if ov != null and is_instance_valid(ov):
+			ov.queue_free()
+		ov = Label.new()
+		ov.set_anchors_preset(Control.PRESET_FULL_RECT)
+		ov.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		ov.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		ov.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		root.add_child(ov)
+		_shift_overlays[quad_index] = ov
+	var glyph := PackedStringArray()
+	for i in range(text.length()):
+		glyph.append(text[i] if i == mark else " ")
+	ov.text = "".join(glyph)
+	ov.add_theme_font_override("font", quad.label.get_theme_font("font"))
+	ov.add_theme_font_size_override("font_size", int(quad.label.get_theme_font_size("font_size")))
+	ov.add_theme_color_override("font_color", SHIFT_RED)
+	ov.visible = true
+
+
+func _hide_shift(quad_index: int) -> void:
+	if not _shift_overlays.has(quad_index):
+		return
+	var ov: Label = _shift_overlays[quad_index] as Label
+	if ov != null and is_instance_valid(ov):
+		ov.visible = false
 
 
 # ЗАТУХАНИЕ+: плавное гашение знака на всё время жизни символа.
@@ -145,10 +230,19 @@ func _clear_quadrant(index: int) -> void:
 	# Снятие затухания — до очистки: следующий символ в квадранте обязан
 	# родиться непрозрачным (_stop_fade возвращает modulate = WHITE).
 	_stop_fade(index)
+	_hide_shift(index)
 	var prev: Variant = quadrants[index]
 	prev.clear_item()
 	prev.set_active(false)
 	prev.set_transform_effect("none")
+
+
+# Публичный съём одного квадранта: вторая половина прошлого РАЗДЕЛЕНИЕ+
+# выпадает из штатной prev_quadrant-логики (показ снимает только основной
+# квадрант) — её убирает SessionRules.
+func clear_quadrant(index: int) -> void:
+	if index >= 0 and index < quadrants.size():
+		_clear_quadrant(index)
 
 
 # ---------- Индикаторы HUD (тексты готовит здесь, значения даёт SessionRules) ----------

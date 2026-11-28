@@ -314,6 +314,7 @@ func toggle_pause() -> void:
 # SessionPresentation.show_item. Возвращает флаг «мусора»: таймер ожидания
 # реакции — состояние забега, поэтому заводим его тут, а не в витрине.
 func _apply_item(item: Dictionary, quad_index: int) -> void:
+	var prev_item := current_item
 	current_item = item
 	# Дублированный символ (§1a ДУБЛЬ+): витрина судит поле display, а его
 	# вид зависит от квадранта — финализация до показа (здесь известна и
@@ -324,8 +325,36 @@ func _apply_item(item: Dictionary, quad_index: int) -> void:
 	if presenter.show_item(item, quad_index, current_quadrant):
 		waiting_for_garbage = true
 		garbage_timer.start(GARBAGE_TIMEOUT)
+	_erase_split_residue(prev_item, quad_index)
 	current_quadrant = quad_index
 	_start_reroll_watch(item, _item_id)
+
+
+# РАЗДЕЛЕНИЕ+ (§1a, этап 6): один символ занимает две половины поля —
+# буква в верхнем квадранте, цифра в нижнем (выбор случайный: на L4
+# ПОРЯДОК- не активен, круговой порядок не расходуется). Ответ судится
+# по precomputed-полям (они равны), поэтому current_quadrant = квадрант
+# буквы, а кнопка верна одна для обеих половин.
+func _apply_split_item(item: Dictionary, q_letter: int, q_digit: int) -> void:
+	var prev_item := current_item
+	current_item = item
+	_item_id += 1
+	item["id"] = _item_id
+	item["split_digit_quad"] = q_digit
+	presenter.show_split_item(item, q_letter, q_digit, current_quadrant)
+	_erase_split_residue(prev_item, q_letter, q_digit)
+	current_quadrant = q_letter
+	_start_reroll_watch(item, _item_id)
+
+
+# Хвост прошлого РАЗДЕЛЕНИЕ+: show_item снимает только основной prev-квадрант,
+# вторую половину (split_digit_quad) убираем явно — если новый символ не
+# лёг на её ячейку (тогда её очистил сам показ).
+func _erase_split_residue(prev_item: Dictionary, keep_a: int, keep_b: int = -1) -> void:
+	var old: int = int(prev_item.get("split_digit_quad", -1))
+	if old < 0 or old == keep_a or old == keep_b:
+		return
+	presenter.clear_quadrant(old)
 
 
 # РЕРОЛ+ (§1a, этап 5): раз в Levels.REROLL_PERIOD судимый знак активного
@@ -341,6 +370,14 @@ func _start_reroll_watch(item: Dictionary, item_id: int) -> void:
 	if not bool(mods.get("reroll", false)):
 		return
 	if String(item.get("type", "")) != "letter" or bool(item.get("is_chain", false)):
+		return
+	# Спец-символы L4 (этап 6) не реролятся: твин переписывает одноячеечное
+	# поле display, а split/common живут в двух половинах/длинной строке —
+	# витрина не синхронизируется. Живого пересечения нет (mods только
+	# своего уровня, §1a), гард — защита от будущих кросс-уровневых связок.
+	if (bool(item.get("is_split", false))
+			or bool(item.get("is_common", false))
+			or int(item.get("shift_mark", -1)) >= 0):
 		return
 	var run_seq := _run_seq
 	var fading: bool = bool(mods.get("fade", false))
@@ -369,7 +406,13 @@ func show_next_item() -> void:
 		_chain_left -= 1
 		_show_chain_item()
 	else:
-		_apply_item(_spawn_item(), _take_quadrant())
+		var item: Dictionary = _spawn_item()
+		if bool(item.get("is_split", false)):
+			# §1a РАЗДЕЛЕНИЕ+ (этап 6): буква — в один из верхних квадрантов,
+			# цифра — в один из нижних (сетка 2×2, индексы 0–1 / 2–3).
+			_apply_split_item(item, randi() % 2, 2 + randi() % 2)
+		else:
+			_apply_item(item, _take_quadrant())
 	# Баннер порога — после показа символа (порядок наследуется): цепочный
 	# вызов ниже по корутине не блокирует этот код (await внутри — позже).
 	presenter.flash_new_modifiers(level_index, combo)

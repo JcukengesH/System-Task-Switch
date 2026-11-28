@@ -67,7 +67,10 @@ static func random_item(arr: Array) -> Variant:
 # - inverse: при активном ИНВЕРСИЯ+ краснеет символ с шансом
 #   Levels.RED_CHANCE, ответ инвертируется в precomputed-полях;
 # - flip: в active_mods для витрины — сама подмена трансформы случайна
-#   у presentation (Levels.LETTERS_FX_CHANCE), на ответ не влияет.
+#   у presentation (Levels.LETTERS_FX_CHANCE), на ответ не влияет;
+# - special (этап 6, только L4): при активных СМЕЩЕНИЕ+/РАЗДЕЛЕНИЕ+/ОБЩЕЕ+
+#   ровно один из них выбирается равномерно (черновик §6a п.9) — символы
+#   этих модов несовместимы по смыслу.
 static func generate_level_item(level_index: int, score: int,
 		force_clean: bool = false) -> Dictionary:
 	# force_clean (покупка err%, бросок — у SessionRules): моды считаются
@@ -79,6 +82,13 @@ static func generate_level_item(level_index: int, score: int,
 		for i in range(length):
 			parts.append(String(random_item(GARBAGE_SYMBOLS)))
 		return {"type": "garbage", "text": "".join(parts), "level": level_index, "active_mods": mods}
+
+	# Моды L4 (этап 6) — выбор одного специального на символ.
+	match _l4_special(mods):
+		"split":
+			return _make_split_item(level_index, mods)
+		"common":
+			return _make_common_item(level_index, mods)
 
 	var is_vowel := randf() < 0.5
 	var is_even := randf() < 0.5
@@ -98,16 +108,111 @@ static func generate_level_item(level_index: int, score: int,
 	if is_red:
 		answer_top = 1 if answer_top == 2 else 2
 		answer_bottom = 1 if answer_bottom == 2 else 2
+	# СМЕЩЕНИЕ+ (§1a, этап 6): красным делается ровно один знак символа,
+	# ответ — по выделенному БЕЗ инверсии: судится признак выделенного
+	# знака по карте его класса (буква → гласная=2, цифра → чётная=2),
+	# квадрант ответа не меняет — оба precomputed-поля получают одно число.
+	var shift_mark := -1
+	if bool(mods.get("shift", false)):
+		# Монетка «буква ИЛИ цифра» — равномерный выбор двух равноправных
+		# классов (природа как у is_vowel/is_even выше), не баланс-параметр.
+		shift_mark = randi() % 2
+		var judged: int = (2 if is_vowel else 1) if shift_mark == 0 else (2 if is_even else 1)
+		answer_top = judged
+		answer_bottom = judged
 	var item := {
 		"type": "letter", "letter": letter, "digit": digit,
 		"isVowel": is_vowel, "isEven": is_even, "isRed": is_red,
 		"display": letter + digit, "active_mods": mods, "level": level_index,
 		"answer_top": answer_top, "answer_bottom": answer_bottom,
 		"is_double": is_double,
+		"shift_mark": shift_mark,
 		"decoy_letter": String(random_item(LETTERS_ALL)) if is_double else letter,
 		"decoy_digit": String(random_item(DIGITS_ALL)) if is_double else digit,
 	}
 	return item
+
+
+# Один активный спец-мод L4 на символ: из включённых порогом выбирается
+# равномерно. Вне L4 (модов нет в каталоге) — всегда "". Черновик
+# равномерного выбора — level_balance.md §6a п.9.
+static func _l4_special(mods: Dictionary) -> String:
+	var pool: PackedStringArray = PackedStringArray()
+	for key in ["shift", "split", "common"]:
+		if bool(mods.get(key, false)):
+			pool.append(key)
+	if pool.is_empty():
+		return ""
+	return String(random_item(pool))
+
+
+# РАЗДЕЛЕНИЕ+ (§1a, этап 6): буква и цифра уезжают в разные квадранты,
+# набор согласован: гласная+чётная ИЛИ согласная+нечётная — обе части
+# судятся в одну кнопку, поэтому ответы равны. Разнесение квадрантов и
+# показ половин — SessionRules/SessionPresentation (item["letter"] —
+# верхняя половина, item["digit"] — нижняя).
+static func _make_split_item(level_index: int, mods: Dictionary) -> Dictionary:
+	var as_vowel := randf() < 0.5
+	var letter: String = String(random_item(VOWELS if as_vowel else CONSONANTS))
+	var digit: String = String(random_item(EVEN if as_vowel else ODD))
+	var answer: int = 2 if as_vowel else 1
+	return {
+		"type": "letter", "letter": letter, "digit": digit,
+		"isVowel": as_vowel, "isEven": as_vowel, "isRed": false,
+		"display": letter + digit, "active_mods": mods, "level": level_index,
+		"answer_top": answer, "answer_bottom": answer,
+		"is_split": true, "shift_mark": -1,
+	}
+
+
+# ОБЩЕЕ+ (§1a, этап 6): три символа «буква+цифра» в одном квадранте;
+# генерируется только валидный набор — РОВНО один признак однороден
+# (все буквы одной категории ИЛИ все цифры одной чётности), второй
+# различается хотя бы в одном символе. Ответ — по однородному признаку
+# (та же карта классов: гласная/чётная = 2), квадрант не влияет.
+static func _make_common_item(level_index: int, mods: Dictionary) -> Dictionary:
+	# Ровно один однородный признак: монетка «буквы ИЛИ цифры» + монетка
+	# категории (гласные/чётные — согласные/нечётные); оба равномерны
+	# (природа как у is_vowel/is_even), не баланс-параметры.
+	var letters_uniform := randf() < 0.5
+	var good_class := randf() < 0.5
+	var letters := PackedStringArray()
+	var digits := PackedStringArray()
+	var answer: int = 2 if good_class else 1
+	# Второстепенный признак обязан «различаться»: перебираем, пока весь
+	# ряд не стал однородным (шанс 1/4, цикл ожидаемо ≤2 итерации).
+	while true:
+		letters.clear()
+		digits.clear()
+		for i in range(3):
+			var v: bool = good_class if letters_uniform else randf() < 0.5
+			var e: bool = good_class if not letters_uniform else randf() < 0.5
+			letters.append(String(random_item(VOWELS if v else CONSONANTS)))
+			digits.append(String(random_item(EVEN if e else ODD)))
+		var v0 := VOWELS.has(letters[0])
+		var e0 := EVEN.has(digits[0])
+		var letters_mixed := false
+		var digits_mixed := false
+		for i in range(1, 3):
+			if VOWELS.has(letters[i]) != v0:
+				letters_mixed = true
+			if EVEN.has(digits[i]) != e0:
+				digits_mixed = true
+		if letters_uniform and digits_mixed:
+			break
+		if not letters_uniform and letters_mixed:
+			break
+	var parts := PackedStringArray()
+	for i in range(3):
+		parts.append(String(letters[i]) + String(digits[i]))
+	return {
+		"type": "letter", "letter": String(letters[0]), "digit": String(digits[0]),
+		"isVowel": VOWELS.has(letters[0]), "isEven": EVEN.has(digits[0]),
+		"isRed": false,
+		"display": " ".join(parts), "active_mods": mods, "level": level_index,
+		"answer_top": answer, "answer_bottom": answer,
+		"is_common": true, "shift_mark": -1,
+	}
 
 
 # Доводит item["display"] до вида, который игрок увидит в квадранте
