@@ -1,23 +1,31 @@
 extends TerminalScreen
-# Магазин улучшений «SYSTEM UPDATE». Покупки валидирует и применяет main.gd
-# через buy_handler; после покупки main присылает свежий снапшот в apply_meta().
-# Отдача 13: две колонки (модули этапов / механики), карточки из двух строк
-# (что + почём), крупнее шрифт, псевдографические рамки.
+# Магазин улучшений «SYSTEM UPDATE» (прогресс v2, этап 3). Каталог товаров —
+# Levels.SHOP: имя, описание, потолок уровня, цены. Покупки валидирует и
+# применяет main.gd через buy_handler (ключ = item key из каталога); после
+# покупки main присылает свежий снапшот в apply_meta().
+# Две колонки (backup/bytes | err/chain), карточки из трёх строк
+# (что + почём + эффект), навигация/hover как в прежней версии экрана.
 
 signal back_requested
 signal debug_free_requested
 
 var buy_handler: Callable
 var _meta: Dictionary = {}
-# Дебаг-режим (F2, debug-сборки): карточки доступны всегда, покупка=цикл
-# уровня/снятие без байтов. Значение передаёт main.gd через ScreenRouter.
+# Дебаг-режим (F2, debug-сборки): карточки доступны всегда, покупка = цикл
+# уровня +1 с перекатом в 0, без байтов. Значение передаёт main.gd через ScreenRouter.
 var debug_free: bool = false
 
 var _selected: int = 0
-var _options: Array = []          # навигационный порядок: этапы, механики, НАЗАД
+var _options: Array = []          # навигационный порядок: товары (порядок Levels.SHOP), НАЗАД
 var _item_labels: Array = []      # заголовки карточек (по ним идёт rect-навигация)
 var _status_labels: Array = []    # вторые строки карточек (цена/статус)
+var _desc_labels: Array = []      # третьи строки карточек (эффект товара)
 var _locked: bool = false
+
+# Разрез колонок: первые LEFT_COUNT товаров — левая, остальные — правая.
+# Значение — из каталога (Levels.SHOP_LEFT_COUNT), чтобы порядок товаров и
+# раскладка не разъехались при правке SHOP.
+const LEFT_COUNT := Levels.SHOP_LEFT_COUNT
 
 const COL_BG := Color(0.55, 0.55, 0.55)
 const SEL_ON := Color(1.0, 0.85, 0.2)
@@ -39,18 +47,16 @@ func _ready() -> void:
 	_rebuild()
 
 
-func _stage_owned(s: String) -> bool:
-	if s == "letters":
-		return true
-	return bool(_meta.get("stages", {}).get(s, false))
-
-
-func _lvl(key: String) -> int:
-	return int(_meta.get(key, 0))
-
-
 func _bytes() -> int:
 	return int(_meta.get("bytes", 0))
+
+
+# Уровень покупки товара из снапшота (0 = не куплено).
+func _lvl(key: String) -> int:
+	var raw: Variant = _meta.get("purchases", {})
+	if not (raw is Dictionary):
+		return 0
+	return int((raw as Dictionary).get(key, 0))
 
 
 # Истина только для отладочных сборок: в релизе флаг main.gd не ставится,
@@ -59,78 +65,38 @@ func _debug_on() -> bool:
 	return debug_free and OS.is_debug_build()
 
 
-# Карточка: name — заголовок, status — вторая строка; enabled участвует в
-# подсветке и в праве покупки; affordable красит цену.
+# Карточка: name — заголовок, status — вторая строка (цена/статус),
+# desc — третья (эффект); enabled участвует в подсветке и в праве покупки;
+# price красит статус (хватает/мало байтов).
 func _card(name: String, status: String, enabled: bool, value: String,
-		owned: bool = false, price: int = -1) -> Dictionary:
+		owned: bool = false, price: int = -1, desc: String = "") -> Dictionary:
 	return {"name": name, "status": status, "enabled": enabled,
-		"value": value, "owned": owned, "price": price}
+		"value": value, "owned": owned, "price": price, "desc": desc}
 
 
-func _build_stage_cards() -> Array:
+func _shop_cards() -> Array:
 	var cards: Array = []
-	for i in Meta.STAGE_ORDER.size():
-		var s: String = Meta.STAGE_ORDER[i]
-		var label: String = Meta.STAGE_LABELS[i + 1]
-		var price: int = int(Meta.STAGE_PRICES[s])
-		if _stage_owned(s):
-			cards.append(_card("МОДУЛЬ: " + label, "УСТАНОВЛЕНО", false, "", true))
-		else:
-			var prev_ok: bool = i == 0 or _stage_owned(Meta.STAGE_ORDER[i - 1])
-			if not prev_ok:
-				cards.append(_card("МОДУЛЬ: " + label,
-					"СНАЧАЛА: " + Meta.STAGE_LABELS[i], false, ""))
-			else:
-				cards.append(_card("МОДУЛЬ: " + label, "ЦЕНА: %d B" % price,
-					true, "stage_" + s, false, price))
-	return cards
-
-
-func _build_mech_cards() -> Array:
-	var cards: Array = []
-	var tol: int = _lvl("tolerance")
-	if tol >= 3:
-		cards.append(_card("ДОПУСК ОШИБОК  УР.3/3", "МАКСИМУМ", false, "", true))
-	else:
-		cards.append(_card("ДОПУСК ОШИБОК  УР.%d -> УР.%d" % [tol, tol + 1],
-			"ЦЕНА: %d B" % Meta.TOLERANCE_PRICES[tol], true, "tolerance",
-			false, Meta.TOLERANCE_PRICES[tol]))
-
-	# Откат прогресса: линия заблокирована до допуска 1-го уровня.
-	var rb: int = _lvl("rollback")
-	if tol < 1:
-		cards.append(_card("ОТКАТ ПРОГРЕССА", "НУЖЕН ДОПУСК УР.1", false, ""))
-	elif rb >= 3:
-		cards.append(_card("ОТКАТ  УР.3/3 (%s)" % Meta.ROLLBACK_DESC[3],
-			"МАКСИМУМ", false, "", true))
-	else:
-		cards.append(_card("ОТКАТ  УР.%d -> УР.%d" % [rb, rb + 1],
-			"ЦЕНА: %d B · %s" % [Meta.ROLLBACK_PRICES[rb], Meta.ROLLBACK_DESC[rb + 1]],
-			true, "rollback", false, Meta.ROLLBACK_PRICES[rb]))
-
-	# Пропуск этапа: ур.N требует этап N купленным + 300 очков в предыдущем.
-	var sk: int = _lvl("skip")
-	if sk >= 3:
-		cards.append(_card("ПРОПУСК  УР.3/3  СТАРТ: THE SEQUENCE",
-			"МАКСИМУМ", false, "", true))
-	else:
-		var need_stage: String = Meta.STAGE_ORDER[sk]
-		var prev_stage: String = "letters" if sk == 0 else Meta.STAGE_ORDER[sk - 1]
-		var life: int = int(_meta.get("life", {}).get(prev_stage, 0))
-		var cond_ok: bool = _stage_owned(need_stage) and life >= Meta.SKIP_REQ_POINTS
-		var head: String = "ПРОПУСК  УР.%d -> УР.%d" % [sk, sk + 1]
-		if not cond_ok:
-			var why: String
-			if not _stage_owned(need_stage):
-				why = "НУЖЕН МОДУЛЬ " + Meta.STAGE_LABELS[sk + 1]
-			else:
-				why = "НУЖНО ОЧКОВ: %d/%d В %s" % [life, Meta.SKIP_REQ_POINTS,
-					Meta.STAGE_LABELS[sk]]
-			cards.append(_card(head + " · СТАРТ: " + Meta.STAGE_LABELS[sk + 1], why, false, ""))
-		else:
-			cards.append(_card(head + " · СТАРТ: " + Meta.STAGE_LABELS[sk + 1],
-				"ЦЕНА: %d B" % Meta.SKIP_PRICES[sk], true, "skip",
-				false, Meta.SKIP_PRICES[sk]))
+	# Порядок = Levels.SHOP; value = машинный ключ для buy_handler/debug_cycle.
+	for item: Dictionary in Levels.SHOP:
+		var key: String = String(item.get("key", ""))
+		var name: String = String(item.get("name", key)).to_upper()
+		var desc: String = String(item.get("desc", ""))
+		var max_lvl: int = int(item.get("max_level", 0))
+		var lvl: int = _lvl(key)
+		if lvl >= max_lvl:
+			cards.append(_card("%s  УР.%d/%d" % [name, lvl, max_lvl],
+				"МАКСИМУМ", false, key, true, -1, desc))
+			continue
+		var prices: Variant = item.get("prices", null)
+		if not (prices is Array) or lvl >= (prices as Array).size():
+			# Конфиг каталога сломан (цена вне диапазона уровня) — товар не
+			# продаётся, но витрина не падает.
+			cards.append(_card("%s  УР.%d/%d" % [name, lvl, max_lvl],
+				"НЕТ ЦЕНЫ", false, "", false, -1, desc))
+			continue
+		var price: int = int(prices[lvl])
+		cards.append(_card("%s  УР.%d/%d" % [name, lvl, max_lvl],
+			"ЦЕНА: %d B" % price, true, key, false, price, desc))
 	return cards
 
 
@@ -142,57 +108,40 @@ func _rebuild() -> void:
 	add_line("  |              SYSTEM UPDATE               |", Color.WHITE, 22)
 	add_line("  +==========================================+", Color.WHITE, 22)
 	add_line("  BYTES: %d" % _bytes(), GOOD, 22)
+	add_line(_cleared_line(), Color(0.6, 0.6, 0.6), 17)
 	add_line("", Color.WHITE, 8)
 
-	# Две колонки: [модули этапов] | [механики]. Навигация линейная:
+	# Две колонки: [backup/bytes] | [err/chain]. Навигация линейная:
 	# левая колонка сверху вниз, затем правая, затем НАЗАД.
 	var columns := HBoxContainer.new()
 	columns.add_theme_constant_override("separation", 56)
 	columns.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_vbox.add_child(columns)
 
-	var stage_cards := _build_stage_cards()
-	var mech_cards := _build_mech_cards()
+	var cards := _shop_cards()
 	if _debug_on():
-		# Порядок массивов = Meta.STAGE_ORDER и [tolerance, rollback, skip]:
-		# все карточки кликабельны, value проставляется принудительно.
-		for i in stage_cards.size():
-			var sc: Dictionary = stage_cards[i]
-			sc["enabled"] = true
-			sc["value"] = "stage_" + str(Meta.STAGE_ORDER[i])
-			sc["status"] = "СНИТЬ (бесплатно)" if bool(sc.get("owned", false)) \
-				else "УСТАНОВИТЬ (бесплатно)"
-		var mech_values := ["tolerance", "rollback", "skip"]
-		# Порядок _build_mech_cards жёстко связан с этим списком (см. также
-		# комментарий у stage-цикла): любая правка секций обязана сохранить
-		# три карточки в этом же порядке.
-		assert(mech_cards.size() == mech_values.size())
-		for i in mech_cards.size():
-			var mc: Dictionary = mech_cards[i]
-			mc["enabled"] = true
-			mc["value"] = str(mech_values[i])
-			mc["status"] = "ЦИКЛ УРОВНЯ +1 -> 0 (бесплатно)"
+		# Порядок карточек = Levels.SHOP (см. _shop_cards): все кликабельны,
+		# value проставляется принудительно, статус описывает цикл F2.
+		for i in cards.size():
+			var c: Dictionary = cards[i]
+			c["enabled"] = true
+			c["value"] = String(Levels.SHOP[i].get("key", ""))
+			c["status"] = "ЦИКЛ УРОВНЯ +1 -> 0 (бесплатно)"
 	var back := _card("НАЗАД", "В ГЛАВНОЕ МЕНЮ", false, "back")
-	_options = stage_cards + mech_cards + [back]
+	_options = cards + [back]
 
 	_item_labels.clear()
 	_status_labels.clear()
-	var left := _build_column(columns, "МОДУЛИ ЭТАПОВ", 32)
-	var right := _build_column(columns, "МЕХАНИКИ СИСТЕМЫ", 32)
-	for card in stage_cards:
-		_add_card(left, card)
-	for card in mech_cards:
-		_add_card(right, card)
+	_desc_labels.clear()
+	var left := _build_column(columns, "BACKUP · BYTES", 32)
+	var right := _build_column(columns, "MODS · CHAIN", 32)
+	for i in cards.size():
+		_add_card(left if i < LEFT_COUNT else right, cards[i])
 	_add_card(right, back)
 
 	add_line("", Color.WHITE, 8)
-	var life: Dictionary = _meta.get("life", {})
-	add_line("  ОЧКИ ЗА ВСЁ ВРЕМЯ: HEX %d · POLY %d · STR %d · SEQ %d" % [
-		int(life.get("letters", 0)), int(life.get("shapes", 0)),
-		int(life.get("stroop", 0)), int(life.get("master", 0)),
-	], Color(0.6, 0.6, 0.6), 17)
 	if OS.is_debug_build():
-		add_line("  [F2] DEBUG FREE: %s — без байтов, в обход правил и гейтов" %
+		add_line("  [F2] DEBUG FREE: %s — без байтов, в обход правил покупок" %
 			("ВКЛ" if debug_free else "ВЫКЛ"),
 			SEL_ON if debug_free else Color(0.6, 0.6, 0.6), 16)
 	add_line("  [W/S] NAV   [ENTER] BUY   [MOUSE] CLICK   [ESC] BACK",
@@ -200,6 +149,18 @@ func _rebuild() -> void:
 
 	_selected = clampi(prev_selected, 0, _options.size() - 1)
 	_update_selection()
+
+
+# Строка пройденных уровней (L1–L4, без Boot): галочка/прочерк по
+# levels_cleared из снапшота.
+func _cleared_line() -> String:
+	var raw: Variant = _meta.get("levels_cleared", [])
+	var cleared: Array = raw if raw is Array else []
+	var parts := PackedStringArray()
+	for i in range(Levels.FIRST_PLAYABLE, Levels.LEVELS.size()):
+		var done: bool = i < cleared.size() and bool(cleared[i])
+		parts.append("L%d %s" % [i, "✓" if done else "—"])
+	return "  УРОВНИ: " + "".join(parts)
 
 
 func _build_column(parent: Control, title: String, width: int) -> VBoxContainer:
@@ -219,8 +180,10 @@ func _build_column(parent: Control, title: String, width: int) -> VBoxContainer:
 func _add_card(box: VBoxContainer, card: Dictionary) -> void:
 	_item_labels.append(_col_label("", Color.WHITE, 20))
 	_status_labels.append(_col_label("", Color.WHITE, 17))
+	_desc_labels.append(_col_label(String(card.get("desc", "")), DIM, 14))
 	box.add_child(_item_labels[_item_labels.size() - 1])
 	box.add_child(_status_labels[_status_labels.size() - 1])
+	box.add_child(_desc_labels[_desc_labels.size() - 1])
 	box.add_child(_col_label("", Color.WHITE, 6))
 
 
@@ -261,6 +224,9 @@ func _update_selection() -> void:
 			stat.add_theme_color_override("font_color", GOOD if _bytes() >= price else LOW)
 		else:
 			stat.add_theme_color_override("font_color", DIM)
+		if is_instance_valid(_desc_labels[i]):
+			_desc_labels[i].add_theme_color_override("font_color",
+				Color(0.65, 0.65, 0.65) if sel else DIM)
 
 
 func _try_buy() -> void:
@@ -317,14 +283,17 @@ func _input(event: InputEvent) -> void:
 				back_requested.emit()
 
 
-# Оба лейбла карточки ведут на один индекс навигации.
+# Все три лейбла карточки ведут на один индекс навигации.
 func _nav_at(pos: Vector2) -> int:
 	for i in _options.size():
 		var lbl: Label = _item_labels[i]
 		var stat: Label = _status_labels[i]
+		var desc: Label = _desc_labels[i]
 		if is_instance_valid(lbl) and lbl.get_global_rect().has_point(pos):
 			return i
 		if is_instance_valid(stat) and stat.get_global_rect().has_point(pos):
+			return i
+		if is_instance_valid(desc) and desc.get_global_rect().has_point(pos):
 			return i
 	return -1
 

@@ -1,8 +1,10 @@
 class_name TerminalScreen
 extends Control
 
-# Названия этапов — единый источник правды в Meta (см. meta.gd).
-const STAGE_NAMES := Meta.STAGE_LABELS
+# Названия уровней катсцены берут из Levels (играбельные, без Boot):
+# единый источник правды — каталог, а не экран (см. levels.gd).
+static func level_names() -> PackedStringArray:
+	return Levels.playable_titles()
 var _vbox: VBoxContainer
 var _font: Font
 var _cursor_on: bool = true

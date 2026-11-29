@@ -2,15 +2,30 @@ extends TerminalScreen
 
 signal menu_action(action: String)
 
-const ITEMS := ["START", "CONFIGURATION", "SYSTEM UPDATE", "HELP", "EXIT"]
+# База без «SYSTEM UPDATE»: магазин — пункт разблокировки после победы на L1
+# (решение владельца 28.11, гейт в Levels.SHOP_*; каталожное поле unlocks L1).
+const ITEMS := ["START", "CONFIGURATION", "HELP", "EXIT"]
+
+# Список на показ: база ITEMS + пост-победные экраны перед EXIT (этап 4б,
+# level_balance.md §6 п.5: раз и навсегда после победы). Заполняется через
+# set_unlocks до add_child (тот же порядок, что apply_meta у магазина).
+var _items: Array = []
 
 var _selected: int = 0
 var _item_labels: Array = []
 var _locked: bool = false
 
 
+func set_unlocks(unlocks: PackedStringArray) -> void:
+	_items = ITEMS.duplicate()
+	for u: String in unlocks:
+		_items.insert(_items.size() - 1, u)
+
+
 func _ready() -> void:
 	super._ready()
+	if _items.is_empty():
+		_items = ITEMS.duplicate()
 	_show_menu()
 
 
@@ -24,7 +39,7 @@ func _show_menu() -> void:
 	add_line("", Color.WHITE, 20)
 
 	_item_labels.clear()
-	for i in ITEMS.size():
+	for i in _items.size():
 		var lbl := add_line("", Color.WHITE, 24)
 		_item_labels.append(lbl)
 
@@ -40,7 +55,7 @@ func _update_selection() -> void:
 		if not is_instance_valid(lbl):
 			continue
 		var sel: bool = i == _selected
-		lbl.text = "  " + ITEMS[i]
+		lbl.text = "  " + String(_items[i])
 		set_inverted(lbl, sel, Color(0.7, 0.7, 0.7), true)
 		set_cursor_at(lbl, sel and _cursor_on)
 
@@ -71,16 +86,20 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		match event.keycode:
 			KEY_W, KEY_UP:
-				_selected = (_selected - 1 + ITEMS.size()) % ITEMS.size()
+				_selected = (_selected - 1 + _items.size()) % _items.size()
 				_update_selection()
 				SFX.key()
 			KEY_S, KEY_DOWN:
-				_selected = (_selected + 1) % ITEMS.size()
+				_selected = (_selected + 1) % _items.size()
 				_update_selection()
 				SFX.key()
-			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5:
+			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9:
+				# Цифры выбираются и на цифровых клавишах, и над буквами
+				# (KEY_1..KEY_9 подряд); список теперь динамический — база 4
+				# пункта + пост-победные экраны (магазин после гейта L1),
+				# диапазон 9 покрывает с запасом.
 				var idx: int = event.keycode - KEY_1
-				if idx >= 0 and idx < ITEMS.size():
+				if idx >= 0 and idx < _items.size():
 					_selected = idx
 					_update_selection()
 					SFX.key()
@@ -119,6 +138,6 @@ func _click_at(pos: Vector2) -> void:
 
 func _confirm() -> void:
 	_locked = true
-	var action: String = String(ITEMS[_selected]).to_lower()
+	var action: String = String(_items[_selected]).to_lower()
 	clear_instant()
 	menu_action.emit(action)

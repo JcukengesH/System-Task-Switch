@@ -1,104 +1,100 @@
 class_name SessionRules
 extends RefCounted
-# Правила одного забега: таймер, комбо, ошибки, этапы/модификаторы, экономика
-# байтов. Нод не строит и экранами не рулит: зависимости (конфигурация,
-# мета-хранилище, музыка) получает ссылками, сохранение конфига и показ
-# катсцены запрашивает сигналами. Вся витрина (квадранты, индикаторы HUD,
-# баннеры, фидбек ответа) — у SessionPresentation: здесь только решение,
-# ЧТО показать, презентатор знает, КАК. Публичный контракт (handle_answer /
-# start_game / end_game и обработчики сценных таймеров) остаётся фасадом в
-# main.gd — сюда заходят только через него.
+# Правила забега по новой уровневой прогрессии: таймер уровня, очки к цели,
+# активные моды, экономика байтов. Забег — последовательность уровней 1–4 из
+# каталога Levels (level_balance.md §1): провал перезапускает ТЕКУЩИЙ уровень,
+# победа на L4 открывает финал. Таймер уровня только убывает, бонусов за
+# ответы нет; ошибка считается по backup-линейке (уровень 4а): без backup+
+# первая фатальна, пережитая вычитает время уровня (level_balance.md §2).
+# Нод не строит и экранами не рулит: зависимости получает ссылками, сохранение
+# конфига и показ катсцены запрашивает сигналами. Вся витрина (квадранты,
+# индикаторы HUD, баннеры, фидбек ответа) — у SessionPresentation: здесь только
+# решение, ЧТО показать. Публичный контракт (handle_answer / start_level /
+# end_game и обработчики сценных таймеров) остаётся фасадом в main.gd — сюда
+# заходят только через него.
 
-const START_TIME := 15
-const MAX_TIME := 30.0          # верхний предел таймера (бар показывает честно)
-const BONUS_PER_CORRECT := 1.0
-const WIN_COMBO := 400
+# Первый уровень основного забега: индекс 0 — Boot (играбельное обучение ДО
+# главного меню, этап 4б): в прогрессию меню не входит, байтов не даёт,
+# ошибки не фатальны. Источник — Levels.FIRST_PLAYABLE.
+const FIRST_PLAYABLE_LEVEL := Levels.FIRST_PLAYABLE
+
+# Окно реакции на мусор, с: засчитанное молчание (таймер сцены GarbageTimer).
 const GARBAGE_TIMEOUT := 0.75
 
 const QUADRANT_ORDER := [0, 1, 3, 2]
 
-# Этапы, играющие на одном поле вместо сетки 2×2: у фигур и Струпа привязка
-# к углу ничего не значит, а у буквы (HEX-CYPHER и перемешка в THE SEQUENCE)
-# ответ зависит от «верх/низ», поэтому им сетка обязана.
-const FULL_FIELD_MODES := ["shapes", "stroop"]
-
 const ANSWER_FEEDBACK_DELAY := 0.10
-# Окно молчания после старта забега: клик-рестарт (или его второй такт
+# Окно молчания после СТАРТА уровня: клик-рестарт (или его второй такт
 # двойного клика) не должен превращаться в ответ на первом символе.
 const START_INPUT_GRACE := 0.35
-# Откат урона 2-го уровня: столько комбо срезает ошибка. Синхронно с
-# Meta.ROLLBACK_DESC[2] «ОТКАТ -20 ОЧКОВ» (числовой константы в Meta нет).
-const ROLLBACK_POINTS := 20
+# То же окно после ПЕРЕЖИТОЙ ошибки: второй такт двойного клика мышью не
+# должен съесть вторую ошибку и второй вычет (клавиши защищены event.echo,
+# тач — гейтом _touch_down; мышь — нет, main.gd). Короче стартового: повтор
+# намерения ответить по тому же символу легитимен (ревью 4а, серьёзная №1).
+const ERROR_RETRY_GRACE := 0.15
 
-# Шанс показать задание в случайном квадранте вместо циклического порядка.
-const RANDOM_QUAD_CHANCE := 0.3
-
-# Забег завершён: main.gd показывает катсцену (win/stage_complete/прочие).
-signal run_finished(reason: String, stage_index: int, progress_pct: int)
+# Забег завершён: RunFlow показывает катсцену (level_complete/fail_error/
+# timeout/aborted). Второй аргумент — номер уровня (старый индекс этапа из
+# комбо выведен; трёхаргументная форма сохранена ради контракта проб).
+signal run_finished(reason: String, level_index: int, progress_pct: int)
 # Конфиг с обновлённым балансом байтов нужно сохранить на диск.
 signal save_requested()
+# Износ CRT-монитора (слушает CrtDirector): прогресс таймера забега 0..1
+# (1 = таймер истёк; на уровнях без таймера — всегда 0, Boot не «сбоит»).
+signal run_progress_changed(progress: float)
+# Засчитанная ошибка вне обучения (слушает CrtDirector): резкий импульс
+# аппаратного сбоя и всплеск порчи символов.
+signal run_error_committed()
 
 # ---------- Зависимости (заполняет main.gd) ----------
 var host: Node                 # владелец дерева: get_tree() для пауз/грейса
-var settings: SettingsIO       # настройки ввода/звука забега
-var meta: MetaStore            # байты/этапы/механики + правила покупок
-var music: MusicDeck           # треки этапов
+var meta: MetaStore            # владелица прогресса v2: байты, покупки, статистика
 var presenter: SessionPresentation  # витрина забега: квадранты/HUD/баннеры
 var countdown_timer: Timer
 var garbage_timer: Timer
 
-# Генератор заданий (режимы, модификаторы, антиповтор Струпа — внутри него).
-var _gen := TaskGen.new()
-
 # ---------- Состояние забега ----------
 var active := false
 var paused: bool = false
-var timer_value: float = float(START_TIME)
+var level_index: int = FIRST_PLAYABLE_LEVEL
+# combo — очки ТЕКУЩЕГО уровня. Имя сохранено контрактом live-проб
+# (tools/probe_state.md); старая семантика «комбо-этапы» удалена.
 var combo := 0
-var max_combo := 0
+# Ошибки ТЕКУЩЕЙ попытки уровня (сброс в start_level): backup+ задаёт,
+# сколько из них переживаются; в end_game уходят в статистику забега.
+var run_errors := 0
+# Оставшиеся символы цепочки автоответов (chain+; roll — после верного
+# ответа, level_balance.md §5 chain%/chain+).
+var _chain_left := 0
+var time_limit: float = 0.0
+var timer_value: float = 0.0
 var current_item: Dictionary = {}
 var current_quadrant := -1
 var order_index := 0
 var waiting_for_garbage := false
-# Пороги бонусов времени, уже выданных в текущей партии.
-var _stage_bonus_given: Dictionary = {}
-var mode := "letters"
-var errors_in_stage: int = 0
-var debug_start_combo: int = 0
-var run_bytes: int = 0        # заработано в текущем забеге
-var debug_run: bool = false   # F3-старт: обходит гейт «этап не куплен»
-# Геометрия поля текущего этапа (StageLayout.Field) и флаг идущей
-# перестройки: на морфинге блокируются ответы и пауза, таймер стоит.
-var _field: int = StageLayout.Field.GRID
-var _field_frozen: bool = false
-# Поколение забега: корутина морфинга, дождавшаяся в чужом забеге, обязана
-# отвалиться, а не перекраивать поле/гейты нового (вход через F3-меню).
+var run_bytes: int = 0             # заработано в текущем забеге
+var debug_run: bool = false        # F3-старт: байты не начисляются
+var debug_start_level: int = FIRST_PLAYABLE_LEVEL
+# Поколение забега: корутина, дождавшаяся в чужом забеге, обязана отвалиться,
+# а не двигать состояние нового (вход через F3-меню или ESC+рестарт).
 var _run_seq := 0
 var _answer_locked: bool = false
-
-# Бонус времени за переход на новый этап (порог комбо, один раз на этап).
-# Значения — начала этапов из Meta.STAGE_START_COMBO (§10.4), строятся при
-# конструировании, а не литералом.
-var _stage_bonuses: Dictionary = {}
+# Счётчик показанных символов: гард реролл-надзирателя (этап 5) — тик
+# действует, только если загаданный символ всё ещё лежит в квадранте.
+var _item_id: int = 0
 
 
-func _init() -> void:
-	for i in Meta.STAGE_ORDER.size():
-		_stage_bonuses[str(Meta.STAGE_ORDER[i])] = int(Meta.STAGE_START_COMBO[i + 1])
-
-
-# ---------- Старт ----------
-func start_game(initial_combo: int = -1, debug: bool = false) -> void:
+# ---------- Старт уровня ----------
+func start_level(level: int = -1, debug := false) -> void:
 	_run_seq += 1
 	debug_run = debug
 	run_bytes = 0
-	if initial_combo < 0:
-		initial_combo = debug_start_combo
-	debug_start_combo = maxi(initial_combo, 0)
-	# Вне F3 забег не может начаться с некупленного этапа: страховка на
-	# случай, если высокий комбо придёт из skip/F3-наследия/внешнего вызова.
-	if not debug and not meta.stage_owned(TaskGen.get_main_mode(initial_combo)):
-		initial_combo = 0
+	var pick: int = debug_start_level if level < 0 else level
+	# Нижняя граница — 0: Boot играбелен как обучение (main запускает сам,
+	# F3 — по кнопке). Основное меню в забег берёт уровень из
+	# MetaStore.first_uncleared_level(), там Boot исключён.
+	level_index = clampi(pick, 0, Levels.LEVELS.size() - 1)
+	debug_start_level = level_index
 
 	countdown_timer.stop()
 	garbage_timer.stop()
@@ -106,50 +102,51 @@ func start_game(initial_combo: int = -1, debug: bool = false) -> void:
 	garbage_timer.paused = false
 	paused = false
 	presenter.set_pause_visible(false)
-	# Окно молчания на старт: клик, которым рестартнули игру (он же кнопка
+	# Окно молчания на старт: клик, которым рестартнули уровень (он же кнопка
 	# ответа), и второй такт двойного клика не должны стать ответом.
 	_answer_locked = true
+	var grace_seq := _run_seq
 	var grace := host.get_tree().create_timer(START_INPUT_GRACE)
-	grace.timeout.connect(func() -> void: _answer_locked = false)
+	# Гард поколения: при быстром рестарте (в окне 0.35 с) лямбда прошлой
+	# корутины не имеет права разблокировать ответы НОВОГО забега.
+	grace.timeout.connect(func() -> void:
+		if grace_seq == _run_seq:
+			_answer_locked = false)
 
 	active = true
-	timer_value = float(START_TIME)
-	combo = initial_combo
-	max_combo = initial_combo
+	combo = 0
+	run_errors = 0
+	_chain_left = 0
+	time_limit = Levels.time_limit(level_index)
+	timer_value = time_limit
 	order_index = 0
 	current_quadrant = -1
 	current_item = {}
 	waiting_for_garbage = false
-	errors_in_stage = 0
-	_stage_bonus_given = {}
-	for t in _stage_bonuses.values():
-		if initial_combo >= t:
-			_stage_bonus_given[t] = true
-	mode = TaskGen.get_main_mode(combo)
-	# Геометрия поля берётся из этапа сразу: старт с высоким комбо (skip из
-	# магазина или F3) обязан увидеть то же поле, в котором будет играть.
-	_field = _field_for(mode)
-	_field_frozen = false
-	presenter.set_field(_field)
-	music.play_for_mode(mode)
+	# Этап 5: рестарт (F3) не звал clear и раньше, но теперь в квадранте мог
+	# оставаться дозагорающий символ ЗАТУХАНИЕ+ — снимаем поле сразу, пока
+	# первый показ нового забега не выбрал квадрант.
+	presenter.clear_quadrants()
 
-	# Подсказки: при старте с высоким комбо (F3) баннеры пропущенных
-	# модификаторов не сыпем — помечаем их уже объявленными. Попап правил
-	# этапа из игры убран (фидбек 2026-11-14), остались только баннеры.
-	presenter.reset_mod_flashes(initial_combo)
-	if mode == "master":
-		presenter.flash_master_intro()
+	# TODO(фаза звука): привязка треков к уровням (level_balance.md §6a п.4);
+	# до неё забег играет в тишине (SFX.MASTER_MUTE).
+	# Полосы HUD пересобираются под уровень: лимит времени и цель очков.
+	presenter.rebind_bars(time_limit, Levels.target(level_index))
+	# Баннеры порогов, уже перескоченных на старте, помечаются объявленными.
+	presenter.reset_mod_flashes(level_index, combo)
 
 	update_timer_display()
 	update_combo_display()
 	_update_bytes_display()
 
-	var first_item := _gen.generate_item(mode, combo)
+	var first_item: Dictionary = _spawn_item()
 	current_item = first_item
-	var first_quad: int = QUADRANT_ORDER[0]
-	_apply_item(first_item, first_quad)
+	_apply_item(first_item, QUADRANT_ORDER[0])
 	order_index = 1
-	countdown_timer.start(1.0)
+	# Boot (time_limit = 0) стартуется без обратного отсчёта; играбельные
+	# уровни 1–4 всегда с таймером (Levels.LEVELS).
+	if time_limit > 0.0:
+		countdown_timer.start(1.0)
 
 
 # ---------- Обработка ответа ----------
@@ -163,16 +160,18 @@ func handle_answer(button: int) -> void:
 		return
 
 	if waiting_for_garbage:
+		# Нажатие на мусор — ошибка на общих основаниях (backup-линейка).
+		# Пережита — ожидание того же мусора продолжается: символ не «сыгран».
 		garbage_timer.stop()
 		waiting_for_garbage = false
 		SFX.error()
-		if mode == "master":
-			end_game("master_error")
+		var fatal: String = _apply_error()
+		if fatal != "":
+			end_game(fatal)
 			return
-		if _register_error_and_flash():
-			end_game("errors_limit")
-			return
-		show_next_item()
+		waiting_for_garbage = true
+		garbage_timer.start(GARBAGE_TIMEOUT)
+		_lock_after_error()
 		return
 
 	if current_quadrant == -1 or current_item.is_empty():
@@ -184,64 +183,135 @@ func handle_answer(button: int) -> void:
 	var correct: Variant = TaskGen.correct_answer(current_item, current_quadrant)
 	if correct == null:
 		return
+	# РЕРОЛ+ «местное время койота» (решение владельца 28.11, 2-я партия):
+	# в окне REROLL_COYOTE после смены знака ответ по ПРЕДЫДУЩему знаку
+	# тоже верный — сносим планку, игрок не виноват в промахе на десятки мс.
+	var stale: Variant = _coyote_answer(current_quadrant)
+	if stale != null and button == int(stale):
+		correct = stale
 
-	if button == correct:
+	if button == int(correct):
 		SFX.key()
-		combo += 1
-		if combo > max_combo:
-			max_combo = combo
-		# Экономика забега: байты по курсу этапа (The Sequence — 0) и
-		# «очки за всё время» в статистику этого этапа. F3-забег — вне
-		# прогрессии: ни байтов, ни очков, чтобы обход гейта этапов
-		# нельзя было перепутать с честным забегом.
-		var rate: int = 0 if debug_run else int(Meta.BYTE_RATES.get(mode, 0))
-		if not debug_run:
-			meta.record_answer(mode)
-		if rate > 0:
-			run_bytes += rate
-		update_combo_display()
-		_flash_byte_gain(rate)
-		if combo >= WIN_COMBO:
-			end_game("win")
+		if not _credit_correct_answer():
+			end_game("level_complete")
 			return
-		timer_value += BONUS_PER_CORRECT
-		update_timer_display()
+		# Время за верный ответ НЕ добавляется: таймер уровня только убывает
+		# (решение владельца, level_balance.md §7).
 
-		# Фидбек: вдавливаем символ и слегка крутим экран.
+		# Витринный фидбек (белая плашка-«вспышка» 70 мс) снят решением
+		# владельца 28.11 (2-я партия): под плашкой пропадала черточка 6/9.
+		# Пауза ANSWER_FEEDBACK_DELAY сохранена — темп смены символа не меняется.
 		_answer_locked = true
-		presenter.play_correct_feedback(current_quadrant)
-
+		var seq := _run_seq
 		await host.get_tree().create_timer(ANSWER_FEEDBACK_DELAY).timeout
 		# host жив (normal path: main не удаляется во время забега), но после
-		# await дерево могло быть освобождено при выходе из игры.
-		if not is_instance_valid(host):
+		# await забег мог оборваться (ESC/таймаут) или начаться новый (F3).
+		if not is_instance_valid(host) or seq != _run_seq or not active:
 			return
 		_answer_locked = false
-		if not active:
-			return
+		_roll_chain()
 		show_next_item()
 	else:
 		SFX.error()
-		if mode == "master":
-			end_game("master_error")
-			return
-		if _register_error_and_flash():
-			end_game("errors_limit")
-			return
-		show_next_item()
+		# Последствия ошибки (фатальность/вычет) — в _apply_error. Пережита —
+		# символ остаётся на месте: очки не начислены, ответить можно заново
+		# (с дебаунсом ERROR_RETRY_GRACE). Черновик поведения, level_balance.md
+		# §2 — подтвердить прогонами.
+		var fatal: String = _apply_error()
+		if fatal != "":
+			end_game(fatal)
+		else:
+			_lock_after_error()
+
+
+# ---------- Эффекты покупок в забеге (уровень 4а) ----------
+# Верный ответ: очко уровня + байты (bytes+ — курс; bytes% — шанс дропа:
+# база 50% + 10%/уровень, решение владельца 28.11 2-й партии — прежняя
+# «детерминированная база 100%» отменена, §4/§5).
+# F3-забег — вне прогрессии: байты не начисляются,
+# чтобы обход нельзя было перепутать с честным забегом. Возвращает true,
+# если цель уровня ещё НЕ достигнута (бег продолжаться должен).
+func _credit_correct_answer() -> bool:
+	combo += 1
+	var gained: int = 0
+	# Boot байтов не даёт (level_balance.md §4, черновик «нет» — §6a п.3 на
+	# подтверждение владельца); с 1-го уровня — шанс дропа byte_drop_chance(),
+	# курс bytes+ при выпавшем дропе.
+	if not debug_run and level_index >= FIRST_PLAYABLE_LEVEL \
+			and randf() < meta.byte_drop_chance():
+		gained = meta.byte_gain()
+	run_bytes += gained
+	update_combo_display()
+	_flash_byte_gain(gained)
+	return combo < Levels.target(level_index)
+
+
+# Ошибка забега: подсчёт и последствия (level_balance.md §2). Без backup+
+# (потолок 0) фатальна с первой; переживаемые — вычет остатка таймера по
+# backup%, обнуление таймера вычетом = провал по времени. Возвращает причину
+# конца забега ("" — забег продолжается).
+func _apply_error() -> String:
+	run_errors += 1
+	# Обучение (no_lose, §1 doc): ошибка считается в статистику, но не
+	# фатальна и ничего не вычитает (таймера на Boot всё равно нет).
+	if Levels.no_lose(level_index):
+		return ""
+	# Монитор реагирует на живую ошибку: импульс сбоя + всплеск порчи глифов
+	# (витринный сигнал, слушает CrtDirector; до фатальности/вычета — оба
+	# исхода должны дать вспышку).
+	run_error_committed.emit()
+	if run_errors > meta.error_limit():
+		return "fail_error"
+	if time_limit > 0.0:
+		timer_value -= meta.error_deduct()
+		if timer_value <= 0.0:
+			timer_value = 0.0
+			update_timer_display()
+			return "timeout"
+		update_timer_display()
+	presenter.flash_error_left(maxi(meta.error_limit() - run_errors, 0))
+	return ""
+
+
+# chain%: шанс после верного ответа зажечь цепочку автоответов длиной
+# chain+ символов (§5). Бросок — только на верном ответе; без покупок — нет.
+func _roll_chain() -> void:
+	var length: int = meta.chain_len()
+	if length > 0 and randf() < meta.chain_chance():
+		_chain_left = length
+
+
+# Защита от двойного клика после пережитой ошибки (ERROR_RETRY_GRACE):
+# лок снимает лямбда с гардом поколения — как стартовый grace, прошлая
+# корутина не имеет права разблокировать ответы нового забега.
+func _lock_after_error() -> void:
+	_answer_locked = true
+	var seq := _run_seq
+	host.get_tree().create_timer(ERROR_RETRY_GRACE).timeout.connect(
+		func() -> void:
+			if seq == _run_seq:
+				_answer_locked = false)
 
 
 # ---------- Таймеры ----------
+# Гейт active: вне забега обработчик не обязан доверять порядку строк в
+# main.end_game (countdown/garbage там остановлены, но внешние провы идут
+# напрямую в эти функции).
 func tick_countdown() -> void:
+	if not active:
+		return
 	timer_value -= 1.0
-	update_timer_display()
 	if timer_value <= 0.0:
 		timer_value = 0.0
 		update_timer_display()
 		end_game("timeout")
+		return
+	update_timer_display()
 
 
 func tick_garbage() -> void:
+	if not active:
+		return
 	waiting_for_garbage = false
 	show_next_item()
 
@@ -251,10 +321,6 @@ func toggle_pause() -> void:
 	# F4 — дебаг-пауза: засчитывание ответов на паузе намеренно не блокируется
 	# (см. комментарий над handle_answer); removal вместе с F3 при релизе.
 	if not active:
-		return
-	# На перестройке поля пауза не нужна: таймер и так стоит, а индикатор
-	# показывал бы неверное состояние (ответы в это время тоже закрыты).
-	if _field_frozen:
 		return
 	paused = not paused
 	countdown_timer.paused = paused
@@ -267,60 +333,161 @@ func toggle_pause() -> void:
 # SessionPresentation.show_item. Возвращает флаг «мусора»: таймер ожидания
 # реакции — состояние забега, поэтому заводим его тут, а не в витрине.
 func _apply_item(item: Dictionary, quad_index: int) -> void:
+	var prev_item := current_item
 	current_item = item
-	if presenter.show_item(item, quad_index, current_quadrant, combo):
+	# Дублированный символ (§1a ДУБЛЬ+): витрина судит поле display, а его
+	# вид зависит от квадранта — финализация до показа (здесь известна и
+	# приманка: чужой класс на своём месте не рисуется).
+	_item_id += 1
+	item["id"] = _item_id
+	TaskGen.finalize_display(item, quad_index)
+	if presenter.show_item(item, quad_index, current_quadrant):
 		waiting_for_garbage = true
 		garbage_timer.start(GARBAGE_TIMEOUT)
+	_erase_split_residue(prev_item, quad_index)
 	current_quadrant = quad_index
+	_start_reroll_watch(item, _item_id)
+
+
+# РАЗДЕЛЕНИЕ+ (§1a, этап 6): один символ занимает две половины поля —
+# буква в верхнем квадранте, цифра в нижнем того же столбца. Столбец берётся
+# из _take_quadrant: с кумулятивностью (решение владельца 28.11) наследованный
+# с L1 ПОРЯДОК- активен на L4 с старта — случайный угол и круговой порядок
+# расходуются, как у обычных символов. Ответ судится по precomputed-полям
+# (они равны), поэтому current_quadrant = квадрант буквы, а кнопка верна
+# одна для обеих половин.
+func _apply_split_item(item: Dictionary, q_letter: int, q_digit: int) -> void:
+	var prev_item := current_item
+	current_item = item
+	_item_id += 1
+	item["id"] = _item_id
+	item["split_digit_quad"] = q_digit
+	presenter.show_split_item(item, q_letter, q_digit, current_quadrant)
+	_erase_split_residue(prev_item, q_letter, q_digit)
+	current_quadrant = q_letter
+	_start_reroll_watch(item, _item_id)
+
+
+# Хвост прошлого РАЗДЕЛЕНИЕ+: show_item снимает только основной prev-квадрант,
+# вторую половину (split_digit_quad) убираем явно — если новый символ не
+# лёг на её ячейку (тогда её очистил сам показ).
+func _erase_split_residue(prev_item: Dictionary, keep_a: int, keep_b: int = -1) -> void:
+	var old: int = int(prev_item.get("split_digit_quad", -1))
+	if old < 0 or old == keep_a or old == keep_b:
+		return
+	presenter.clear_quadrant(old)
+
+
+# РЕРОЛ+ (§1a, этап 5): раз в Levels.REROLL_PERIOD судимый знак активного
+# символа заменяется; ответ — по содержимому на момент нажатия, поэтому
+# пересчёт идёт в данных (TaskGen.reroll_item), а витрина только обновляет
+# глиф. Тайминг — на create_timer: как и автоответ цепочки, тик переживает
+# дебаг-паузу F4 (решение владельца 28.11, level_balance.md §6a п.7).
+# Надзиратор ставится только на символы с флагом is_reroll (бросок
+# REROLL_CHANCE в генераторе — решение владельца 28.11, 2-я партия: мод как
+# прочие, не на каждом символе; спец-символы L4 не реролятся). Такой символ
+# не затухает (fade × reroll исключены на витрине), поэтому прежняя
+# заморозка «не менять невидимый знак» (сверка elapsed с FADE_DURATION)
+# выведена как недостижимая. Гарды: поколение забега, идентичность символа
+# (id) и активность.
+func _start_reroll_watch(item: Dictionary, item_id: int) -> void:
+	if not bool(item.get("is_reroll", false)):
+		return
+	if String(item.get("type", "")) != "letter" or bool(item.get("is_chain", false)):
+		return
+	# Спец-символы L4 (этап 6) не реролятся: твин переписывает одноячеечное
+	# поле display, а split/common живут в двух половинах/длинной строке —
+	# витрина не синхронизируется. Генератор флаг им не выставляет — это
+	# защитный повтор (данные могут прийти и из future-путей).
+	if (bool(item.get("is_split", false))
+			or bool(item.get("is_common", false))
+			or int(item.get("shift_mark", -1)) >= 0):
+		return
+	var run_seq := _run_seq
+	while true:
+		await host.get_tree().create_timer(Levels.REROLL_PERIOD).timeout
+		if not is_instance_valid(host) or run_seq != _run_seq or not active:
+			return
+		if int(current_item.get("id", -1)) != item_id:
+			return
+		# «Местное время койота» (решение владельца 28.11, 2-я партия): до
+		# смены знака снимаем снимок судимых ответов — handle_answer ещё
+		# Levels.REROLL_COYOTE секунд принимает ответ по ПРЕДЫДУЩему знаку.
+		current_item["prev_answer_top"] = int(current_item["answer_top"])
+		current_item["prev_answer_bottom"] = int(current_item["answer_bottom"])
+		current_item["coyote_until"] = Time.get_ticks_msec() + int(Levels.REROLL_COYOTE * 1000.0)
+		TaskGen.reroll_item(current_item)
+		TaskGen.finalize_display(current_item, current_quadrant)
+		presenter.push_item_text(current_item, current_quadrant)
+
+
+# Ответ «койота» — судимый до последнего реролла, если окно активно; иначе
+# null. Ключ по позиции квадранта (верх судит букву, низ — цифру), как в
+# TaskGen.correct_answer.
+func _coyote_answer(quad: int) -> Variant:
+	if current_item.is_empty():
+		return null
+	var until: int = int(current_item.get("coyote_until", -1))
+	if until < 0 or Time.get_ticks_msec() >= until:
+		return null
+	var key := "prev_answer_top" if quad < 2 else "prev_answer_bottom"
+	if not current_item.has(key):
+		return null
+	return int(current_item[key])
 
 
 func show_next_item() -> void:
 	if waiting_for_garbage:
 		return
+	if _chain_left > 0:
+		_chain_left -= 1
+		_show_chain_item()
+	else:
+		var item: Dictionary = _spawn_item()
+		if bool(item.get("is_split", false)):
+			# §1a РАЗДЕЛЕНИЕ+ (этап 6): буква — в верхнюю половину столбца,
+			# цифра — в нижнюю; столбец (а с ним ПОРЯДОК-/круговой порядок)
+			# выбирает штатный _take_quadrant.
+			var col := _take_quadrant()
+			_apply_split_item(item, col if col < 2 else col - 2,
+					col + 2 if col < 2 else col)
+		else:
+			_apply_item(item, _take_quadrant())
+	# Баннер порога — после показа символа (порядок наследуется): цепочный
+	# вызов ниже по корутине не блокирует этот код (await внутри — позже).
+	presenter.flash_new_modifiers(level_index, combo)
 
-	const STAGE_TIME_BONUS := 5.0
-	var new_mode := TaskGen.get_main_mode(combo)
-	if new_mode != mode:
-		# Гейт мета-прогрессии: следующий этап не куплен — забег успешно
-		# завершается на границе установленных модулей (F3-старт обходит).
-		if not debug_run and not meta.stage_owned(new_mode):
-			end_game("stage_complete")
-			return
-		mode = new_mode
-		errors_in_stage = 0
-		music.play_for_mode(mode)
-		if new_mode == "master":
-			presenter.flash_master_intro()
-		# Бонус времени за переход на новый этап (один раз на этап).
-		var threshold: int = _stage_bonuses.get(new_mode, 0)
-		if threshold > 0 and combo >= threshold and not _stage_bonus_given.has(threshold):
-			_stage_bonus_given[threshold] = true
-			timer_value += STAGE_TIME_BONUS
-			update_timer_display()
-		# Новая геометрия поля (2×2 <-> одно поле на весь экран) — ступенчатой
-		# анимацией. Пока поле перестраивается, таймер стоит и ответы закрыты:
-		# игрок не теряет секунды на переход, которого сам не вызывал.
-		var new_field := _field_for(new_mode)
-		if new_field != _field:
-			await _morph_field(new_field)
-			if not active:
-				return
 
-	var item := _gen.generate_item(mode, combo)
-	current_item = item
+# Символ забега: err% (магазин) — шанс «чистого» символа без активных модов
+# уровня (§5). Бросок здесь: TaskGen статический и покупок не знает.
+func _spawn_item() -> Dictionary:
+	return TaskGen.generate_level_item(level_index, combo, randf() < meta.clean_chance())
 
+
+# Цепочный символ (§1a п.4, решение владельца): зелёный, ввода не требует —
+# ответы залочены, через Levels.CHAIN_ANSWER_DELAY после появления игра сама
+# засчитывает верный ответ и переходит к следующему символу. Гард поколения
+# обычный: ESC/новый забег в паузе цепочки обязан остановить корутину.
+func _show_chain_item() -> void:
+	var item: Dictionary = TaskGen.generate_chain_item(level_index)
+	_answer_locked = true
 	_apply_item(item, _take_quadrant())
-	presenter.flash_new_modifiers(str(item.get("submode", mode)), combo)
+	var seq := _run_seq
+	await host.get_tree().create_timer(Levels.CHAIN_ANSWER_DELAY).timeout
+	if not is_instance_valid(host) or seq != _run_seq or not active:
+		return
+	_answer_locked = false
+	if _credit_correct_answer():
+		show_next_item()
+	else:
+		end_game("level_complete")
 
 
 # Угол показа следующего задания (побочно двигает круговой индекс).
-# На одном поле угла нет — всегда главный квадрант 0. В сетке: «ПОРЯДОК-»
-# на первом этапе подкидывает случайность с шансом RANDOM_QUAD_CHANCE,
-# в THE SEQUENCE случайность — базовое правило этапа (фидбек 2026-11-14:
-# круговой порядок в финале читался как заученный).
+# Поле всегда сетка 2×2 (морфинг FULL выведен с этапами): «ПОРЯДОК-» при
+# активном моде уровня подкидывает случайный угол с шансом
+# Levels.RANDOM_QUAD_CHANCE, ниже порога — строгий круговой порядок.
 func _take_quadrant() -> int:
-	if _field == StageLayout.Field.FULL:
-		return 0
 	if _random_quadrant_next():
 		return QUADRANT_ORDER[randi() % QUADRANT_ORDER.size()]
 	var quad: int = QUADRANT_ORDER[order_index]
@@ -329,42 +496,8 @@ func _take_quadrant() -> int:
 
 
 func _random_quadrant_next() -> bool:
-	if mode == "master":
-		return true
-	if mode == "letters":
-		var mods := _gen.modifiers_for("letters", combo)
-		return bool(mods.get("randomQuadrant", false)) and randf() < RANDOM_QUAD_CHANCE
-	return false
-
-
-# Какое поле нужно этапу: буквы судят по «верх/низ», поэтому им сетка;
-# фигуры и Струп читаются с одного большого знака.
-static func _field_for(m: String) -> int:
-	return StageLayout.Field.FULL if FULL_FIELD_MODES.has(m) else StageLayout.Field.GRID
-
-
-# Перестройка поля: витрина знает, как анимировать геометрию, правила —
-# замораживают таймер и закрывают ответы на время морфинга.
-func _morph_field(new_field: int) -> void:
-	var seq := _run_seq
-	_field_frozen = true
-	_answer_locked = true
-	countdown_timer.paused = true
-	presenter.play_field_transition(new_field)
-	await host.get_tree().create_timer(StageLayout.FREEZE_TIME).timeout
-	if seq != _run_seq:
-		# Новый забег стартовал в середине анимации (F3-меню): его геометрию
-		# и гейты установил start_game, старой корутине здесь делать нечего.
-		return
-	_field = new_field
-	_field_frozen = false
-	if not is_instance_valid(host) or not active:
-		# Забег оборвался в середине анимации (ESC, таймаут, поражение).
-		# Таймер остаётся остановленным; start_game всегда поднимает его
-		# с paused = false, чинить здесь нечего.
-		return
-	countdown_timer.paused = paused
-	_answer_locked = false
+	var mods: Dictionary = TaskGen.mods_active(level_index, combo)
+	return bool(mods.get("randomQuadrant", false)) and randf() < Levels.RANDOM_QUAD_CHANCE
 
 
 # ---------- Завершение ----------
@@ -374,31 +507,56 @@ func end_game(reason: String) -> void:
 	active = false
 	countdown_timer.stop()
 	garbage_timer.stop()
-	# Снять заморозку перестройки поля: таймер всё равно остановлен, но
-	# оставленный paused = true запутал бы следующий старт, если бы он
-	# пришёлся в обход start_game (внешние провы).
+	# Снимаем паузу целиком: ESC из состояния F4-паузы обязан оставить
+	# честное состояние — иначе фасадный `paused` (probe) врёт во время
+	# катсцены, а garbage_timer остаётся paused = true в обход start_level.
+	paused = false
+	garbage_timer.paused = false
+	presenter.set_pause_visible(false)
+	# Снимаем заморозку: таймер всё равно остановлен, но оставленный
+	# countdown paused = true запутал бы следующий старт, если бы он
+	# пришёлся в обход start_level (внешние провы).
 	countdown_timer.paused = false
 	waiting_for_garbage = false
 	presenter.clear_quadrants()
 
-	var stage_idx: int = TaskGen.get_stage_index(mode)
 	var progress_pct: int = _progress_pct()
 
-	# Зарплата забега уходит в общий кошелёк и сохраняется. run_bytes не
-	# обнуляем: катсцены печатают её как «SALARY», старт нового забега сбросит.
+	# Зарплата забега уходит в общий кошелёк и сохраняется (MetaStore v2).
+	# run_bytes не обнуляем: катсцены печатают её как «SALARY»,
+	# старт нового уровня сбросит.
 	if run_bytes > 0:
 		meta.add_bytes(run_bytes)
+	# Прогрессия v2 (этап 3): только фактические забеги — F3 (debug_run) вне
+	# статистики и не отмечает уровни пройденными.
+	if not debug_run:
+		# Ошибки — фактическое число попыток этого уровня (поле run_errors):
+		# с backup+ забег переживает ошибки и всё равно может победить,
+		# бинарный счётчик эпохи «первая ошибка фатальна» выведен.
+		meta.record_level_run(level_index, combo, run_errors, run_bytes)
+		if reason == "level_complete":
+			# Boot (индекс 0) — не в levels_cleared, а в флаг boot_done:
+			# гейт главного меню (этап 4б, комментарий MetaStore).
+			if level_index < FIRST_PLAYABLE_LEVEL:
+				meta.complete_boot()
+			else:
+				meta.mark_cleared(level_index)
 	save_requested.emit()
 
-	run_finished.emit(reason, stage_idx, progress_pct)
+	run_finished.emit(reason, level_index, progress_pct)
 
 
 # ---------- Обновление верхних полосок (формат и вывод — у SessionPresentation) ----------
 func update_timer_display() -> void:
-	# Ограничиваем и отображаемое значение, и само поле: иначе бар (max_value)
-	# «врал» бы при накоплении времени выше предела.
-	timer_value = clampf(timer_value, 0.0, MAX_TIME)
+	# Кламп в границах лимита уровня: бар (max_value = time_limit) не должен
+	# «врать» ни при каком значении; без таймера (Boot) поле остаётся нулевым.
+	timer_value = clampf(timer_value, 0.0, maxf(time_limit, 0.0))
 	presenter.push_timer(timer_value)
+	# Прогресс износа монитора (слушает CrtDirector): без таймера (Boot) — всегда 0.
+	if time_limit > 0.0:
+		run_progress_changed.emit(clampf(1.0 - timer_value / time_limit, 0.0, 1.0))
+	else:
+		run_progress_changed.emit(0.0)
 
 
 func update_combo_display() -> void:
@@ -406,7 +564,8 @@ func update_combo_display() -> void:
 
 
 func _progress_pct() -> int:
-	return clampi(int(round(float(combo) * 100.0 / float(WIN_COMBO))), 0, 100)
+	var target: int = maxi(Levels.target(level_index), 1)
+	return clampi(int(round(float(combo) * 100.0 / float(target))), 0, 100)
 
 
 # ---------- Экономика байтов на HUD (формат строки — у витрины) ----------
@@ -416,46 +575,3 @@ func _update_bytes_display() -> void:
 
 func _flash_byte_gain(amount: int) -> void:
 	presenter.flash_byte_gain(amount, meta.balance(), run_bytes, debug_run)
-
-
-# ---------- Ошибки и откат ----------
-# Инкрементирует счётчик ошибок; возвращает true, если лимит исчерпан.
-# Лимит = купленный «допуск ошибок» (0 ур. — любая ошибка фатальна).
-# Если ошибка не фатальна — применяется купленный уровень отката.
-func _register_error_and_flash() -> bool:
-	errors_in_stage += 1
-	var allowed: int = meta.tolerance()
-	if errors_in_stage > allowed:
-		return true
-	presenter.flash_error_left(allowed - errors_in_stage)
-	_apply_rollback()
-	return false
-
-
-func _apply_rollback() -> void:
-	# 0: в начало игры · 1: в начало этапа · 2: -20 очков · 3: без отката.
-	match meta.rollback_level():
-		0:
-			combo = 0
-		1:
-			combo = TaskGen.get_mode_reset_value(combo)
-		2:
-			combo = maxi(0, combo - ROLLBACK_POINTS)
-		_:
-			pass
-	update_combo_display()
-	var new_mode := TaskGen.get_main_mode(combo)
-	if new_mode != mode:
-		# Откат уронил игрока на предыдущий этап: музыка и бюджет ошибок — новые.
-		mode = new_mode
-		errors_in_stage = 0
-		music.play_for_mode(mode)
-	# Откат — это новый проход сквозь те же пороги: пересобираем список
-	# «объявленных» баннеров (всё, что ниже текущего комбо, объявится заново
-	# при следующем переходе; уже взятые пороги остаются объявленными).
-	# Фидбек 2026-11-14: после отката надписи больше не появлялись.
-	presenter.reset_mod_flashes(combo)
-
-
-# ---------- Баннеры модификаторов и этапов ----------
-# (пороги, имена и учёт «уже объявлено» — у SessionPresentation)

@@ -3,8 +3,8 @@ extends Control
 # модулей и тонкие фасады публичного контракта (Main.tscn и проб
 # tools/probe_state.md обращаются именно сюда).
 # Правила забега — SessionRules (витрина забега — SessionPresentation),
-# CRT/FX-слои — FxDirector, экраны — ScreenRouter, HUD-ноды — HudBuilder,
-# конфиг user:// — SettingsIO.
+# маршрутизация финалов/входов в забег — RunFlow,
+# экраны — ScreenRouter, HUD-ноды — HudBuilder, конфиг user:// — SettingsIO.
 # Мета-прогрессия — MetaStore, музыка — MusicDeck. Попапы-подсказки из игры
 # убраны (фидбек 2026-11-14): объявление — только белыми баннерами (HudBuilder).
 
@@ -28,12 +28,12 @@ var current_state: int = State.BOOT
 ]
 @onready var garbage_timer: Timer = $GarbageTimer
 @onready var countdown_timer: Timer = $CountdownTimer
-# Поле квадрантов: обычный Control, раскладкой рулит StageLayout (2×2 <->
-# одно поле на весь экран), поэтому здесь только ссылка на узел.
+# Поле квадрантов: обычный Control, раскладкой рулит StageLayout (фикс.
+# сетка 2×2), поэтому здесь только ссылка на узел.
 @onready var field_grid: Control = get_node_or_null("Margin/VBox/Grid") as Control
 
-# Мета-прогрессия: байты, купленные модули/механики, очки за всё время.
-var _meta := MetaStore.new()      # байты/этапы/механики + правила покупок
+# Прогресс v2 (этап 3): байты, пройденные уровни, покупки магазина, статистика.
+var _meta := MetaStore.new()      # владелица прогресса + правила покупок
 
 # Музыка (intro->loop плееры, трек-лист, громкость).
 var _music := MusicDeck.new()
@@ -46,11 +46,16 @@ var _debug_free: bool = false
 # типизированные вызовы и сигналы.
 var _settings := SettingsIO.new()
 var _hud := HudBuilder.new()
-var _fxd := FxDirector.new()
 var _router := ScreenRouter.new()
 var _session := SessionRules.new()
 var _presenter := SessionPresentation.new()
 var _layout := StageLayout.new()
+# Финалы забега, катсцены, разблокировки и входы в забег (долг №1 ARCHITECTURE,
+# этап 6+): маршрутизация вынесена из оркестратора, состояния остаются тут.
+var _flow := RunFlow.new()
+# CRT-оверлей (переработка FX-слоя, R-035): узел-дирижёр постпроцесса,
+# строит свой CanvasLayer; связан с сессией только сигналами ниже.
+var _crt: CrtDirector
 
 var _terminal_font: Font = null
 var _terminal_font_bold: Font = null
@@ -105,32 +110,31 @@ var _debug_run: bool:
 
 func _ready() -> void:
 	_settings.load_settings(_meta)
-	_apply_terminal_theme()
+	# Оформление дерева — SceneDresser (долг №1): пару шрифтов сохраняет тут,
+	# она нужна роутеру экранов и фолбэку квадрантов.
+	var fonts: Array[Font] = SceneDresser.apply_terminal_theme(quadrants)
+	_terminal_font = fonts[0]
+	_terminal_font_bold = fonts[1]
 
 	_hud.attach(self)
 	_hud.terminal_font = _terminal_font
-	_hud.create_bars(SessionRules.MAX_TIME, float(SessionRules.WIN_COMBO))
+	_hud.create_bars(Levels.time_limit(SessionRules.FIRST_PLAYABLE_LEVEL),
+			float(Levels.target(SessionRules.FIRST_PLAYABLE_LEVEL)))
 
-	_fxd.settings = _settings
-	_fxd.setup_overlay(self)
-	_fxd.fx.attach_master_bus()
 	_music.attach(self)
-	_hud.build_debug_menu(_on_debug_start_combo)
+	_hud.build_debug_menu(_on_debug_start_level)
 	_hud.build_pause_indicator()
 	_hud.build_error_overlay()
 	_hud.build_announce_overlay()
 	_hud.build_meta_hud()
-	_fxd.vu_label = _hud.vu_label
-	_set_game_input_transparent()
+	SceneDresser.set_game_input_transparent(self)
 	_margin = get_node_or_null("Margin")
-	_fxd.margin = _margin
 	_music.set_volume(_settings.music_volume)
 	_apply_sfx_volume()
-	_fxd.apply_crt_setting()
 
 	# Применяем шрифт ко ВСЕМУ дереву (включая динамически созданные ноды).
 	if _terminal_font:
-		_apply_font_recursive(self, _terminal_font)
+		SceneDresser.apply_font_recursive(self, _terminal_font)
 
 	var margin: Node = _margin
 	if margin is MarginContainer:
@@ -144,10 +148,27 @@ func _ready() -> void:
 	_screen_layer.layer = 50
 	add_child(_screen_layer)
 	_router.build(_screen_layer, _terminal_font)
+	# Финалы и входы в забег — RunFlow (долг №1): зависимости и сервисы
+	# сцены. Лямбды-сервисы захватывают main (Node, не RefCounted) —
+	# обратного удержания модулей не создают.
+	_flow.router = _router
+	_flow.music = _music
+	_flow.session = _session
+	_flow.meta = _meta
+	_flow.enter_game = func() -> void:
+		current_state = State.GAME
+		_router.clear_screen()
+		_set_game_visible(true)
+	_flow.enter_cutscene = func() -> void:
+		current_state = State.CUTSCENE
+		_set_game_visible(false)
+	_flow.start_run = start_game
+	_flow.goto_menu = _show_main_menu
+	_flow.open_shop = _show_system_update
 	_router.main_menu_requested.connect(_show_main_menu)
 	_router.menu_action.connect(_on_menu_action)
-	_router.restart_requested.connect(_on_lose_restart)
-	_router.shop_requested.connect(_on_lose_shop)
+	_router.restart_requested.connect(_flow.on_restart)
+	_router.shop_requested.connect(_flow.on_shop)
 	_router.bindings_changed.connect(_on_bindings_changed)
 	_router.settings_changed.connect(_on_settings_changed)
 	_router.debug_free_requested.connect(_on_debug_free_toggled)
@@ -158,27 +179,35 @@ func _ready() -> void:
 	# решает, что показать, презентатор знает как.
 	_presenter.hud = _hud
 	_presenter.quadrants = quadrants
-	_presenter.fx_director = _fxd
 	_layout.attach(field_grid, quadrants)
-	_presenter.layout = _layout
 	_session.presenter = _presenter
 	_session.host = self
-	_session.settings = _settings
 	_session.meta = _meta
-	_session.music = _music
 	_session.countdown_timer = countdown_timer
 	_session.garbage_timer = garbage_timer
 	_session.save_requested.connect(_save_settings)
-	_session.run_finished.connect(_on_run_finished)
+	_session.run_finished.connect(_flow.on_run_finished)
+
+	# CRT-постпроцесс (переработка снятого 28.11 FX-слоя): полноэкранный ЭЛТ
+	# + нарастающие с таймером аппаратные сбои. Дирижёр не знает правил
+	# забега — получает только витринные сигналы SessionRules; ошибки игрока
+	# дают импульс сбоя; мастер-сила — из настроек (CONFIGURATION).
+	_crt = CrtDirector.new()
+	_crt.name = "CrtDirector"
+	add_child(_crt)
+	for q in quadrants:
+		_crt.add_corruption_target(q.label)
+	_crt.add_corruption_target(_hud.bytes_label)
+	_crt.add_corruption_target(_hud.progress_label)
+	_crt.set_master_intensity(_settings.crt_intensity)
+	_session.run_progress_changed.connect(_crt.set_progress)
+	_session.run_error_committed.connect(_crt.on_error)
+	_session.run_finished.connect(_crt.on_run_finished)
 
 	update_timer_display()
 	update_combo_display()
 
 	_show_boot_screen()
-
-
-func _process(delta: float) -> void:
-	_fxd.process(delta, current_state == State.GAME, _session.combo, _session.mode, quadrants)
 
 
 func _apply_sfx_volume() -> void:
@@ -204,8 +233,10 @@ func handle_answer(button: int) -> void:
 	_session.handle_answer(button)
 
 
-func start_game(initial_combo: int = -1, debug: bool = false) -> void:
-	_session.start_game(initial_combo, debug)
+# Публичное имя start_game сохранено контрактом проб и main-меню; аргумент 1 —
+# теперь номер уровня из Levels.LEVELS (-1 = последний выбранный старт).
+func start_game(level_index: int = -1, debug: bool = false) -> void:
+	_session.start_level(level_index, debug)
 
 
 func end_game(reason: String) -> void:
@@ -333,14 +364,14 @@ func _toggle_debug_menu() -> void:
 	_hud.debug_menu.visible = not _hud.debug_menu.visible
 
 
-func _on_debug_start_combo(c: int) -> void:
+func _on_debug_start_level(level_index: int) -> void:
 	# Debug-функция доступна только в отладочных сборках (см. KEY_F3 в _unhandled_input).
 	if not OS.is_debug_build():
 		return
 	SFX.key()
 	if _hud.debug_menu:
 		_hud.debug_menu.visible = false
-	start_game(c, true)
+	start_game(level_index, true)
 
 
 func _abort_game() -> void:
@@ -359,7 +390,7 @@ func _set_game_visible(v: bool) -> void:
 	_touch_down = false
 	if _margin:
 		_margin.visible = v
-	_hud.set_game_nodes_visible(v, _settings.music_fx_enabled)
+	_hud.set_game_nodes_visible(v)
 	if not v:
 		# F3-меню живёт только в геймплее: при любом выходе из него
 		# (проигрыш, катсцена, меню) убираем — фидбек 2026-11-14: меню
@@ -379,18 +410,33 @@ func _show_boot_screen() -> void:
 
 
 func _show_main_menu() -> void:
+	# Гейт этапа 4б: пока обучение (Boot L0) не пройдено, меню закрыто —
+	# POST-экран и «возврат в меню» с экрана поражения ведут в забег Boot.
+	# Сброс прогресса в CONFIG флаг снимает: обучение проходится заново.
+	if not _meta.is_boot_done():
+		# Отложенный показ здесь не переживёт туториал: pending гасится до
+		# return (ревью 4б, М1 — debug-ветка F3-победы до взятия Boot).
+		_flow.clear_pending()
+		_flow.start_boot()
+		return
+	_flow.clear_pending()
 	current_state = State.MENU
 	_music.play("menu")
 	_set_game_visible(false)
-	_router.show_main_menu()
+	_router.show_main_menu(_meta.unlocked_screens())
 
 
 func _on_menu_action(action: String) -> void:
 	match action:
-		"start":          _start_game_from_menu()
+		"start":          _flow.start_from_menu()
 		"configuration":  _show_config_menu()
 		"system update":  _show_system_update()
 		"help":           _show_help_screen()
+		# Пост-победные заглушки (этап 4б): пункты появляются только после
+		# соответствующей победы — фильтрация в MetaStore.unlocked_screens.
+		"log.txt":        _flow.open_unlock("log.txt", _show_main_menu)
+		"system check":   _flow.open_unlock("system check", _show_main_menu)
+		"stress test":    _flow.open_unlock("stress test", _show_main_menu)
 		"exit":           _quit_with_sound()
 
 
@@ -432,30 +478,19 @@ func _exit_tree() -> void:
 	_music.stop_all()
 
 
-func _start_game_from_menu() -> void:
-	current_state = State.GAME
-	_router.clear_screen()
-	_set_game_visible(true)
-	# Старт с учётом купленного «пропуска этапа»; не наследует debug_start_combo.
-	start_game(_meta.skip_start_combo())
-
-
 func _show_config_menu() -> void:
 	current_state = State.CONFIG
 	_router.show_config(_settings)
 
 
-func _on_settings_changed(volume: float, sfx_vol: float, crt: bool,
-		music_fx: bool, reactivity: float) -> void:
+func _on_settings_changed(volume: float, sfx_vol: float, crt: float) -> void:
 	_settings.music_volume = clampf(volume, 0.0, 1.0)
 	_settings.sfx_volume = clampf(sfx_vol, 0.0, 1.0)
-	_settings.fx_reactivity = clampf(reactivity, 0.0, 1.0)
-	_settings.crt_enabled = crt
-	_settings.music_fx_enabled = music_fx
+	_settings.crt_intensity = clampf(crt, 0.0, 1.0)
 	_music.set_volume(_settings.music_volume)
 	_apply_sfx_volume()
-	_fxd.apply_crt_setting()
-	_fxd.apply_music_fx_setting(quadrants)
+	if _crt != null and is_instance_valid(_crt):
+		_crt.set_master_intensity(_settings.crt_intensity)
 	_save_settings()
 
 
@@ -466,9 +501,9 @@ func _on_bindings_changed(e1: InputEvent, e2: InputEvent) -> void:
 
 
 func _on_progress_reset() -> void:
-	# Сброс касается только секции [meta] (байты, этапы, механики, очки):
-	# звук, CRT и биндинги игрока остаются. Экран CONFIG доступен из меню,
-	# активного забега в этот момент нет — пересчёт skip/tolerance не нужен.
+	# Сброс касается только секции [meta] (байты, пройденные уровни, покупки,
+	# статистика): звук и биндинги игрока остаются. Экран CONFIG доступен
+	# из меню, активного забега в этот момент нет — пересчёт эффектов не нужен.
 	_meta.reset()
 	_save_settings()
 	# Просивший экран сам покажет статус: контракт has_method("on_progress_reset").
@@ -499,10 +534,11 @@ func _on_debug_free_toggled() -> void:
 
 
 func _meta_buy(item: String) -> bool:
-	# Правила покупки — в MetaStore; здесь звук, сохранение и обновление витрины.
-	# В дебаг-«бесплатном» режиме — перевыбор уровня/снятие без байтов и гейтов.
+	# Правила покупки — в MetaStore (ключи v2 = Levels.SHOP); здесь звук,
+	# сохранение и обновление витрины. В дебаг-«бесплатном» режиме — цикл
+	# уровня покупки с перекатом в 0, без байтов и мимо can_buy.
 	var free_dbg: bool = _debug_free and OS.is_debug_build()
-	var ok := _meta.debug_toggle(item) if free_dbg else _meta.try_buy(item)
+	var ok := _meta.debug_cycle(item) if free_dbg else _meta.try_buy(item)
 	if ok:
 		_save_settings()
 		SFX.key()
@@ -515,107 +551,6 @@ func _meta_buy(item: String) -> bool:
 	return ok
 
 
-# ---------- Катсцены (показывает ScreenRouter, данные — из забега) ----------
-func _on_run_finished(reason: String, stage_index: int, progress_pct: int) -> void:
-	if reason == "win":
-		_show_end_cutscene()
-	elif reason == "stage_complete":
-		_show_shift_complete(stage_index, progress_pct)
-	else:
-		_show_lose_cutscene(reason, stage_index, progress_pct)
-
-
-func _show_end_cutscene() -> void:
-	_music.play("outro")
-	current_state = State.CUTSCENE
-	_set_game_visible(false)
-	_router.show_end_cutscene(_session.run_bytes)
-
-
-func _show_lose_cutscene(reason: String, failed_stage: int, progress_pct: int) -> void:
-	_music.play("outro")
-	current_state = State.CUTSCENE
-	_set_game_visible(false)
-	_router.show_lose_cutscene(reason, failed_stage, progress_pct, _session.run_bytes, _meta.balance())
-
-
-func _on_lose_shop() -> void:
-	# Магазин прямо с экрана поражения: байты забега уже зачислены в
-	# end_game(), так что баланс на витрине актуален. «Назад» -> main menu.
-	_show_system_update()
-
-
-func _show_shift_complete(completed_stages: int, progress_pct: int) -> void:
-	_music.play("outro")
-	current_state = State.CUTSCENE
-	_set_game_visible(false)
-	_router.show_shift_complete(completed_stages, progress_pct, _session.run_bytes)
-
-
-func _on_lose_restart() -> void:
-	current_state = State.GAME
-	_router.clear_screen()
-	_set_game_visible(true)
-	# Рестарт с учётом купленного «пропуска этапа» (ур.0 -> с нуля).
-	start_game(_meta.skip_start_combo())
-
-
 # ---------- Сохранение конфигурации ----------
 func _save_settings() -> void:
 	_settings.save_settings(_meta)
-
-
-# ---------- Оформление ----------
-func _apply_terminal_theme() -> void:
-	var font: Font = null
-	var font_bold: Font = null
-	var font_path := "res://fonts/HomeVideo-Regular.otf"
-	var font_bold_path := "res://fonts/HomeVideo-Bold.otf"
-
-	if ResourceLoader.exists(font_path):
-		font = load(font_path)
-	if ResourceLoader.exists(font_bold_path):
-		font_bold = load(font_bold_path)
-
-	if font == null:
-		push_warning("HomeVideo-Regular не найден, использую системный моноширинный.")
-		var mono := SystemFont.new()
-		mono.font_names = PackedStringArray(["Courier New", "Consolas", "DejaVu Sans Mono", "Liberation Mono", "monospace"])
-		font = mono
-	if font_bold == null:
-		font_bold = font
-
-	_terminal_font = font
-	_terminal_font_bold = font_bold
-
-	for q in quadrants:
-		q.set_fonts(font, font_bold)
-
-
-# Рекурсивно ставим IGNORE на игровое поддерево, чтобы клики доходили до _unhandled_input.
-func _set_game_input_transparent() -> void:
-	# Корневой Control тоже должен пропускать мышь, иначе он перехватит
-	# все клики раньше, чем они дойдут до _unhandled_input.
-	mouse_filter = Control.MOUSE_FILTER_IGNORE
-
-	var bg := get_node_or_null("Background")
-	if bg:
-		bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-
-	var margin := get_node_or_null("Margin")
-	if margin:
-		_make_subtree_ignore_mouse(margin)
-
-
-func _make_subtree_ignore_mouse(node: Node) -> void:
-	if node is Control:
-		node.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	for c in node.get_children():
-		_make_subtree_ignore_mouse(c)
-
-
-func _apply_font_recursive(node: Node, font: Font) -> void:
-	if node is Control:
-		node.add_theme_font_override("font", font)
-	for child in node.get_children():
-		_apply_font_recursive(child, font)

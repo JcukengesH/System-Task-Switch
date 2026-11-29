@@ -58,10 +58,11 @@ func _run() -> void:
 	if not is_inside_tree():
 		return
 
-	# Все этапы пройдены — выводим OK для каждого.
-	var total: int = STAGE_NAMES.size()
+	# Все играбельные уровни пройдены — выводим OK для каждого.
+	var names: PackedStringArray = level_names()
+	var total: int = names.size()
 	for i in range(total):
-		add_line("  [STAGE %d/%d]  %s >> OK" % [i + 1, total, STAGE_NAMES[i]],
+		add_line("  [LEVEL %d/%d]  %s >> OK" % [i + 1, total, names[i]],
 			Color(0.4, 1.0, 0.4), 20)
 		await get_tree().create_timer(0.35).timeout
 		if not is_inside_tree():

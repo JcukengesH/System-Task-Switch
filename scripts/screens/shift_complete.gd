@@ -1,11 +1,12 @@
 extends TerminalScreen
-# Забег дошёл до границы установленных модулей: следующий этап не куплен.
-# Позитивная развязка: зарплата в байтах и намёк на SYSTEM UPDATE.
+# Уровень забега пройден: позитивная развязка — зарплата байтами и переход
+# к следующему уровню каталога Levels. Финальный уровень сюда не попадает:
+# он ведёт end_cutscene (маршрутизация — RunFlow.on_run_finished, run_flow.gd).
 
 signal restart_requested
 signal menu_requested
 
-var completed_stages: int = 1   # сколько этапов пройдено (1..4)
+var completed_level: int = 1   # пройденный уровень (1..3)
 var progress_pct: int = 0
 var bytes_earned: int = 0
 
@@ -33,27 +34,30 @@ func _run() -> void:
 
 	var lines: Array = [
 		"> PROCESSING QUEUE...",
-		"> ALL INSTALLED MODULES VERIFIED",
+		"> ACTIVE MODULES VERIFIED",
 		"",
 	]
 	await type_lines(lines, 0.12)
 	if _handled:
 		return
 
-	var total: int = Meta.STAGE_LABELS.size()
-	for i in range(completed_stages):
-		add_line("  [STAGE %d/%d]  %s >> OK" % [i + 1, total, Meta.STAGE_LABELS[i]],
-			Color(0.4, 1.0, 0.4), 20)
+	# Таблица прогрессии: пройденные уровни OK, впереди — PENDING.
+	var names: PackedStringArray = level_names()
+	var total: int = names.size()
+	for i in range(total):
+		if i < completed_level:
+			add_line("  [LEVEL %d/%d]  %s >> OK" % [i + 1, total, names[i]],
+				Color(0.4, 1.0, 0.4), 20)
+		else:
+			add_line("  [LEVEL %d/%d]  %s >> PENDING" % [i + 1, total, names[i]],
+				Color(0.5, 0.5, 0.5), 18)
 		await get_tree().create_timer(0.3).timeout
 		if _handled:
 			return
-	for i in range(completed_stages, total):
-		add_line("  [STAGE %d/%d]  %s >> NOT INSTALLED" % [i + 1, total, Meta.STAGE_LABELS[i]],
-			Color(0.5, 0.5, 0.5), 18)
 
 	add_line("", Color.WHITE, 20)
 	add_line("  +----------------------------------+", Color(1, 0.85, 0.2), 20)
-	add_line("  |   HARDWARE LIMIT REACHED         |", Color(1, 0.85, 0.2), 20)
+	add_line("  |   SECTOR CLEARED                 |", Color(1, 0.85, 0.2), 20)
 	add_line("  +----------------------------------+", Color(1, 0.85, 0.2), 20)
 	await get_tree().create_timer(0.4).timeout
 	if _handled:
@@ -62,7 +66,7 @@ func _run() -> void:
 	add_line("", Color.WHITE, 20)
 	add_line("> SALARY     : +%d BYTES" % bytes_earned, Color(0.45, 1, 0.45), 22)
 	add_line("> PROGRESS   : %d%%" % progress_pct, Color(1, 0.85, 0.2), 20)
-	add_line("> NEW MODULES AVAILABLE IN [SYSTEM UPDATE]", Color(1, 0.85, 0.2), 20)
+	add_line("> NEXT SECTOR UNLOCKED", Color(0.45, 1, 0.45), 20)
 
 	await get_tree().create_timer(0.4).timeout
 	if _handled:
@@ -70,9 +74,9 @@ func _run() -> void:
 
 	add_line("", Color.WHITE, 20)
 	var menu_row := add_line("  [ESC] / [MOUSE] - RETURN TO MENU", Color(0.7, 0.7, 0.7), 22)
-	var again_row := add_line("  [ANY] / [CLICK] - RUN AGAIN", Color.WHITE, 24)
+	var again_row := add_line("  [ANY] / [CLICK] - NEXT LEVEL", Color.WHITE, 24)
 	# Кликабельные строки (фидбек: мышь должна работать на каждом экране).
-	# Клик мимо строк остаётся «быстрым рестартом», как было.
+	# Клик мимо строк остаётся «быстрым продолжением», как было.
 	_rows = [
 		{"label": menu_row, "kind": "menu", "color": Color(0.7, 0.7, 0.7)},
 		{"label": again_row, "kind": "again", "color": Color.WHITE},

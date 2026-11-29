@@ -9,8 +9,9 @@ signal confirmed
 signal cancelled
 
 const DIM_ALPHA := 0.85
-# ScreenLayer у main = 50, CRT-оверлей FxDirector = 100: плашка обязана быть
-# выше экранов и ниже скан-линий, иначе тонет под чёрным фоном config_menu.
+# ScreenLayer у main = 50: плашка обязана быть выше экранов (Config/Open Unlock),
+# иначе тонет под чёрным фоном config_menu. После снятия CRT-оверлея (28.11,
+# был слоем 100) значение сохранено — порядок слоёв сцены не трогает.
 const DIALOG_LAYER := 90
 const BODY_WIDTH := 46
 const TITLE_SIZE := 20
