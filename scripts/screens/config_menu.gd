@@ -62,11 +62,14 @@ func _ready() -> void:
 func _rebuild() -> void:
 	var prev_selected := _selected
 	clear_all()
-	add_line("", Color.WHITE, 22)
-	add_line("  +======================================+", Color.WHITE, 22)
-	add_line("  |            CONFIGURATION             |", Color.WHITE, 22)
-	add_line("  +======================================+", Color.WHITE, 22)
-	add_line("", Color.WHITE, 20)
+	add_line("AWARD SYSTEMS   /   CONFIGURATION", Color(0.55, 0.62, 0.59), 15)
+	add_line("PROFILE: LOCAL                         CHANGES APPLY IMMEDIATELY",
+		Color(0.4, 1.0, 0.4), 15)
+	add_line("", Color.WHITE, 10)
+	add_line("  +============================================================+", Color(0.7, 0.78, 0.72), 20)
+	add_line("  |                  SYSTEM CONFIGURATION                     |", Color(1.0, 0.85, 0.2), 20)
+	add_line("  +============================================================+", Color(0.7, 0.78, 0.72), 20)
+	add_line("", Color.WHITE, 8)
 
 	# Оба fullscreen-режима (оконный и эксклюзивный) считаем «FULLSCREEN»;
 	# MAXIMIZED (дефолт проекта) показывается как оконный режим.
@@ -78,9 +81,9 @@ func _rebuild() -> void:
 		{"label": "DISPLAY: WINDOWED",   "value": "windowed",   "active": not is_full, "suffix": ""},
 		{"label": "ANSWER 1",            "value": "bind1",      "active": false, "suffix": " [" + _format_event(binding1) + "]"},
 		{"label": "ANSWER 2",            "value": "bind2",      "active": false, "suffix": " [" + _format_event(binding2) + "]"},
-		{"label": "MUSIC VOLUME",        "value": "volume",     "active": false, "suffix": "  [<] " + str(int(round(music_volume * 100.0))) + "% [>]"},
-		{"label": "SFX VOLUME",          "value": "sfx_volume", "active": false, "suffix": "  [<] " + str(int(round(sfx_volume * 100.0))) + "% [>]"},
-		{"label": "CRT EFFECT",          "value": "crt",        "active": false, "suffix": "  [<] " + str(int(round(crt_intensity * 100.0))) + "% [>]"},
+		{"label": "MUSIC VOLUME",        "value": "volume",     "active": false, "suffix": "  [<] " + _meter(music_volume) + " " + str(int(round(music_volume * 100.0))) + "% [>]"},
+		{"label": "SFX VOLUME",          "value": "sfx_volume", "active": false, "suffix": "  [<] " + _meter(sfx_volume) + " " + str(int(round(sfx_volume * 100.0))) + "% [>]"},
+		{"label": "CRT EFFECT",          "value": "crt",        "active": false, "suffix": "  [<] " + _meter(crt_intensity) + " " + str(int(round(crt_intensity * 100.0))) + "% [>]"},
 		# Сброс прогресса — последний пункт перед выходом: про него нельзя
 		# «промахнуться» колесом и он требует подтверждения.
 		{"label": "RESET PROGRESS",      "value": "reset_progress", "active": false, "suffix": "  [ENTER]"},
@@ -89,17 +92,34 @@ func _rebuild() -> void:
 
 	_item_labels.clear()
 	for i in _options.size():
-		var lbl := add_line("", Color.WHITE, 22)
+		if i == 0:
+			_add_section_heading("DISPLAY")
+		elif i == 2:
+			_add_section_heading("CONTROLS")
+		elif i == 4:
+			_add_section_heading("AUDIO / EFFECTS")
+		elif i == 7:
+			_add_section_heading("DATA")
+		var lbl := add_line("", Color.WHITE, 20)
 		_item_labels.append(lbl)
 
-	add_line("", Color.WHITE, 20)
-	_hint_label = add_line(_HINT_DEFAULT, Color(0.6, 0.6, 0.6), 14)
+	add_line("", Color.WHITE, 4)
+	_hint_label = add_line(_HINT_DEFAULT, Color(0.6, 0.6, 0.6), 12)
 	_apply_hint()
 
 	_selected = prev_selected
 	if _selected >= _options.size():
 		_selected = 0
 	_update_selection()
+
+
+func _add_section_heading(text: String) -> void:
+	add_line("  " + text, Color(0.4, 1.0, 0.4), 14)
+
+
+func _meter(value: float) -> String:
+	var filled: int = roundi(clampf(value, 0.0, 1.0) * 10.0)
+	return "[" + "|".repeat(filled) + ".".repeat(10 - filled) + "]"
 
 
 func _format_event(e: InputEvent) -> String:

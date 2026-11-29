@@ -103,13 +103,14 @@ func _shop_cards() -> Array:
 func _rebuild() -> void:
 	var prev_selected := _selected
 	clear_all()
-	add_line("", Color.WHITE, 12)
-	add_line("  +==========================================+", Color.WHITE, 22)
-	add_line("  |              SYSTEM UPDATE               |", Color.WHITE, 22)
-	add_line("  +==========================================+", Color.WHITE, 22)
-	add_line("  BYTES: %d" % _bytes(), GOOD, 22)
-	add_line(_cleared_line(), Color(0.6, 0.6, 0.6), 17)
-	add_line("", Color.WHITE, 8)
+	add_line("AWARD SYSTEMS   /   MAINTENANCE", Color(0.55, 0.62, 0.59), 15)
+	add_line("SHOP MODULE: ACTIVE                         BYTES: %d" % _bytes(), GOOD, 18)
+	add_line("", Color.WHITE, 6)
+	add_line("  +============================================================+", Color(0.7, 0.78, 0.72), 20)
+	add_line("  |                      SYSTEM UPDATE                        |", Color(1.0, 0.85, 0.2), 20)
+	add_line("  +============================================================+", Color(0.7, 0.78, 0.72), 20)
+	add_line(_cleared_line(), Color(0.6, 0.7, 0.63), 15)
+	add_line("", Color.WHITE, 6)
 
 	# Две колонки: [backup/bytes] | [err/chain]. Навигация линейная:
 	# левая колонка сверху вниз, затем правая, затем НАЗАД.
@@ -133,8 +134,8 @@ func _rebuild() -> void:
 	_item_labels.clear()
 	_status_labels.clear()
 	_desc_labels.clear()
-	var left := _build_column(columns, "BACKUP · BYTES", 32)
-	var right := _build_column(columns, "MODS · CHAIN", 32)
+	var left := _build_column(columns, "BACKUP / BYTES", 32)
+	var right := _build_column(columns, "ERRORS / CHAIN", 32)
 	for i in cards.size():
 		_add_card(left if i < LEFT_COUNT else right, cards[i])
 	_add_card(right, back)

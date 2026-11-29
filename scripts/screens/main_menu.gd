@@ -31,21 +31,25 @@ func _ready() -> void:
 
 func _show_menu() -> void:
 	clear_all()
-	add_line("", Color.WHITE, 22)
-	add_line("  +======================================+", Color.WHITE, 22)
-	add_line("  |     TERMINAL PROTOCOL  v1.0          |", Color.WHITE, 22)
-	add_line("  |          > MAIN MENU <               |", Color.WHITE, 22)
-	add_line("  +======================================+", Color.WHITE, 22)
-	add_line("", Color.WHITE, 20)
+	add_line("AWARD SYSTEMS   /   TERMINAL PROTOCOL  v1.0", Color(0.55, 0.62, 0.59), 15)
+	add_line("STATUS: ONLINE                                      SESSION: READY",
+		Color(0.4, 1.0, 0.4), 15)
+	add_line("", Color.WHITE, 12)
+	add_line("  +============================================================+", Color(0.7, 0.78, 0.72), 22)
+	add_line("  |                  IMPERATOR OPERATIONS                     |", Color(1.0, 0.85, 0.2), 20)
+	add_line("  |                    MAIN MENU                               |", Color.WHITE, 22)
+	add_line("  +============================================================+", Color(0.7, 0.78, 0.72), 22)
+	add_line("", Color.WHITE, 14)
 
 	_item_labels.clear()
 	for i in _items.size():
-		var lbl := add_line("", Color.WHITE, 24)
+		var lbl := add_line("", Color.WHITE, 22)
 		_item_labels.append(lbl)
 
-	add_line("", Color.WHITE, 20)
-	add_line("  [W/S] NAVIGATE   [ENTER] SELECT   [MOUSE] CLICK   [ESC] QUIT",
-		Color(0.6, 0.6, 0.6), 16)
+	add_line("", Color.WHITE, 12)
+	add_line("AUTHORIZED PERSONNEL ONLY", Color(0.35, 0.42, 0.39), 14)
+	add_line("[W/S] NAVIGATE   [ENTER] SELECT   [MOUSE] CLICK   [ESC] QUIT",
+		Color(0.6, 0.6, 0.6), 14)
 	_update_selection()
 
 
@@ -55,7 +59,7 @@ func _update_selection() -> void:
 		if not is_instance_valid(lbl):
 			continue
 		var sel: bool = i == _selected
-		lbl.text = "  " + String(_items[i])
+		lbl.text = "  %02d  %s" % [i + 1, String(_items[i])]
 		set_inverted(lbl, sel, Color(0.7, 0.7, 0.7), true)
 		set_cursor_at(lbl, sel and _cursor_on)
 
